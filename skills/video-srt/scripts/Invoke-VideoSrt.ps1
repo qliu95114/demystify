@@ -20,12 +20,15 @@ param(
     [int]$ChunkSeconds = 300,
     [switch]$Recurse,
     [switch]$InstallMissing,
+    [switch]$UpdateModels,
     [switch]$AllowAacEncode,
     [switch]$SkipMusic,
     [switch]$Force,
     [string]$PythonPath,
     [string]$ModelSourceDir,
-    [string]$RuntimeDir
+    [string]$RuntimeDir,
+    [ValidateNotNullOrEmpty()]
+    [string]$TempAudioDirectory = 'D:\Downloads\Transfer\m4a'
 )
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -36,7 +39,7 @@ $Language = $Language.ToLowerInvariant()
 $Backend = $Backend.ToLowerInvariant()
 $Device = $Device.ToLowerInvariant()
 if (-not $RuntimeDir) {
-    $RuntimeDir = Join-Path (Split-Path $PSScriptRoot -Parent) '.runtime'
+    $RuntimeDir = 'D:\ai\.runtime'
 }
 if (-not $OutputDirectory) {
     $OutputDirectory = Join-Path $RuntimeDir 'output'
@@ -45,6 +48,7 @@ if (-not $OutputDirectory) {
 if (-not (Test-Path -LiteralPath $InputPath)) { throw "Input not found: $InputPath" }
 $setupArguments = @{
     InstallMissing = $InstallMissing
+    UpdateModels = $UpdateModels
     RuntimeDir = $RuntimeDir
     SkipMusic = $SkipMusic
     Backend = $Backend
@@ -59,6 +63,7 @@ $workerArguments = @(
     (Join-Path $PSScriptRoot 'transcribe.py'),
     '--input', [IO.Path]::GetFullPath($InputPath),
     '--output-dir', [IO.Path]::GetFullPath($OutputDirectory),
+    '--temp-audio-dir', [IO.Path]::GetFullPath($TempAudioDirectory),
     '--model-dir', $tools.Models,
     '--ffmpeg', $tools.FFmpeg,
     '--ffprobe', $tools.FFprobe,

@@ -26,6 +26,7 @@ class FileTest(unittest.TestCase):
         values = dict(
             ffmpeg="ffmpeg", ffprobe="ffprobe", input=str(self.root),
             output_dir=str(self.root / "output"), model_dir=str(self.root / "models"),
+            temp_audio_dir=str(self.root / "temp-audio"),
             language="auto", backend="auto", device="cpu", gpu_device_id=-1,
             accelerator_name="CPU", threads=4, audio_stream=0, chunk_seconds=10,
             recurse=False, skip_music=True, force=False, allow_aac_encode=False,
@@ -178,11 +179,11 @@ class SafetyTests(FileTest):
         self.assertEqual(len(planned), 2)
         self.assertEqual({item[1]["srt"].parent.name for item in planned}, {"one", "two"})
 
-    def test_hardlinked_input_protection(self):
+    def test_hardlinked_final_output_protection(self):
         source = self.source()
         output = self.root / "out"
         output.mkdir()
-        os.link(source, output / "sample.m4a")
+        os.link(source, output / "sample.srt")
         with self.assertRaisesRegex(engine.EngineError, "overwrite an input"):
             engine.plan_inputs(source, output)
 
@@ -242,6 +243,31 @@ class SafetyTests(FileTest):
         engine.reconcile_pending(state, {"srt": destination}, state_path)
         self.assertIn("srt", state["artifacts"])
 
+    def test_legacy_audio_cleanup_only_removes_unmodified_owned_file(self):
+        source = self.source()
+        outputs = engine.plan_inputs(source, self.root / "output")[0][1]
+        legacy_audio = outputs["srt"].with_suffix(".m4a")
+        legacy_audio.parent.mkdir(parents=True)
+        legacy_audio.write_bytes(b"owned audio")
+        state = {"key": "test", "artifacts": {
+            "m4a": {
+                "path": engine.canonical(legacy_audio),
+                "sha256": engine.file_hash(legacy_audio),
+            },
+        }}
+        state_path = self.root / "ownership.json"
+        engine.cleanup_legacy_audio(outputs, state, state_path)
+        self.assertFalse(legacy_audio.exists())
+        self.assertNotIn("m4a", state["artifacts"])
+
+        legacy_audio.write_bytes(b"user-modified audio")
+        state["artifacts"]["m4a"] = {
+            "path": engine.canonical(legacy_audio),
+            "sha256": engine.file_hash(legacy_audio) + "different",
+        }
+        engine.cleanup_legacy_audio(outputs, state, state_path)
+        self.assertEqual(legacy_audio.read_bytes(), b"user-modified audio")
+
     def test_publication_rechecks_new_user_subtitle(self):
         destination = self.root / "result.srt"
         staged = self.root / "staged"
@@ -287,6 +313,8 @@ class SafetyTests(FileTest):
             self.assertEqual(result, "no_speech")
             self.assertEqual(outputs["srt"].read_text(), "")
             self.assertEqual(engine.load_json(outputs["manifest"])["status"], "no_speech")
+            self.assertNotIn("m4a", engine.load_json(outputs["manifest"])["outputs"])
+            self.assertEqual(list(Path(args.temp_audio_dir).iterdir()), [])
             performance = engine.load_json(outputs["manifest"])["performance"]
             self.assertEqual(performance["computed_chunks"], 1)
             self.assertEqual(performance["cached_chunks"], 0)
@@ -326,6 +354,7 @@ class SafetyTests(FileTest):
                 engine.process_file(source, outputs, args, {"test": 1}, lambda: model)
             self.assertFalse(outputs["manifest"].exists())
             self.assertFalse(outputs["srt"].exists())
+            self.assertEqual(list(Path(args.temp_audio_dir).iterdir()), [])
             model.analyze.side_effect = None
             model.analyze.return_value = ([], [])
             model.analyze.reset_mock()

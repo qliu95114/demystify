@@ -20,6 +20,9 @@ import time
 import unicodedata
 import uuid
 
+MODEL_PREPARE_SCRIPTS = Path(__file__).resolve().parents[2] / "model-prepare" / "scripts"
+sys.path.insert(0, str(MODEL_PREPARE_SCRIPTS))
+
 from asr_backends import (
     BACKENDS, DEVICES, LANGUAGES, WHISPER_DIRECTORY, WHISPER_FILES,
     resolve_backend, validate_device,
@@ -380,12 +383,12 @@ def runtime_signature(args):
         acceleration.update(
             device_name=args.accelerator_name,
             device_id=args.gpu_device_id,
-            adapter_sha256=file_hash(Path(__file__).with_name("accelerated_sensevoice.py")),
+            adapter_sha256=file_hash(MODEL_PREPARE_SCRIPTS / "accelerated_sensevoice.py"),
         )
     return {
         "packages": versions, "python": sys.version,
         "engine_sha256": file_hash(Path(__file__)),
-        "routing_sha256": file_hash(Path(__file__).with_name("asr_backends.py")),
+        "routing_sha256": file_hash(MODEL_PREPARE_SCRIPTS / "asr_backends.py"),
         "backend": backend,
         "acceleration": acceleration,
         "models": [source_signature(path) for path in models],
@@ -780,7 +783,7 @@ def plan_inputs(input_path, output_dir, recurse=False):
         relative = path.relative_to(root)
         base = output / relative.parent / path.stem
         outputs = {kind: base.with_name(base.name + suffix) for kind, suffix in (
-            ("m4a", ".m4a"), ("srt", ".srt"), ("asr", ".asr.json"),
+            ("srt", ".srt"), ("asr", ".asr.json"),
             ("music", ".music.json"), ("manifest", ".manifest.json"),
         )}
         for destination in outputs.values():
@@ -842,12 +845,35 @@ def reconcile_pending(state, outputs, state_path):
 
 
 def process_file(source, outputs, args, runtime, get_models):
+    temp_audio_dir = Path(args.temp_audio_dir).resolve()
+    temp_audio_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="video-srt-", dir=temp_audio_dir) as temporary:
+        args.temp_audio_path = str(Path(temporary) / "audio.m4a")
+        try:
+            return _process_file(source, outputs, args, runtime, get_models)
+        finally:
+            del args.temp_audio_path
+
+
+def cleanup_legacy_audio(outputs, state, state_path):
+    record = state.get("artifacts", {}).pop("m4a", None)
+    legacy_path = outputs["srt"].with_suffix(".m4a")
+    if record and canonical(legacy_path) == record.get("path"):
+        if (legacy_path.is_file() and not legacy_path.is_symlink()
+                and file_hash(legacy_path) == record.get("sha256")):
+            legacy_path.unlink()
+    state.pop("audio_key", None)
+    save_json(state_path, state)
+
+
+def _process_file(source, outputs, args, runtime, get_models):
     started = time.monotonic()
     performance = {"cached_chunks": 0, "computed_chunks": 0,
                    "model_load_seconds": 0.0, "decode_seconds": 0.0,
                    "analysis_seconds": 0.0}
     models = None
-    cache = outputs["m4a"].parent / ".video-srt" / digest(canonical(outputs["m4a"]))[:24]
+    legacy_audio_path = outputs["srt"].with_suffix(".m4a")
+    cache = outputs["srt"].parent / ".video-srt" / digest(canonical(legacy_audio_path))[:24]
     cache.mkdir(parents=True, exist_ok=True)
     with file_lock(cache / "output.lock"):
         signature = source_signature(source)
@@ -857,7 +883,6 @@ def process_file(source, outputs, args, runtime, get_models):
         if args.audio_stream >= len(audios):
             raise EngineError(f"Requested a:{args.audio_stream}; source has {len(audios)} audio stream(s)")
         mapping = timeline(info, args.audio_stream, first_packet(source, args.audio_stream, args.ffprobe))
-        extraction_command(source, cache / "audio.partial.m4a", mapping, args)
         if mapping["expected_audio_duration"] is None:
             mapping["expected_audio_duration"] = packet_audio_duration(
                 source, args.audio_stream, mapping["source_audio_audible_start"], args.ffprobe)
@@ -883,8 +908,16 @@ def process_file(source, outputs, args, runtime, get_models):
             manifest = load_json(outputs["manifest"])
             if manifest.get("key") == key and manifest.get("status") in ("completed", "no_speech"):
                 expected = manifest["outputs"]
-                if all(outputs[k].is_file() and file_hash(outputs[k]) == value["sha256"]
+                if all(k == "m4a" or (
+                        k in outputs and outputs[k].is_file()
+                        and file_hash(outputs[k]) == value["sha256"])
                        for k, value in expected.items()):
+                    cleanup_legacy_audio(outputs, state, state_path)
+                    if "m4a" in expected:
+                        manifest["outputs"].pop("m4a", None)
+                        staged = cache / "manifest.publish"
+                        save_json(staged, manifest)
+                        publish(outputs["manifest"], staged, "manifest", state, state_path)
                     print(f"{source}: reuse verified {manifest['status']}", flush=True)
                     return manifest["status"]
             outputs["manifest"].unlink()
@@ -909,16 +942,10 @@ def process_file(source, outputs, args, runtime, get_models):
 
         progress("extracting", 0, 1)
         extraction_started = time.monotonic()
-        if not outputs["m4a"].exists() or state.get("audio_key") != key:
-            staged = cache / "audio.partial.m4a"
-            run(extraction_command(source, staged, mapping, args))
-            mapping = verify_audio(staged, mapping, args)
-            check_source_unchanged(source, signature)
-            publish(outputs["m4a"], staged, "m4a", state, state_path)
-            state["audio_key"] = key
-            save_json(state_path, state)
-        else:
-            mapping = verify_audio(outputs["m4a"], mapping, args)
+        audio_path = Path(args.temp_audio_path)
+        run(extraction_command(source, audio_path, mapping, args))
+        mapping = verify_audio(audio_path, mapping, args)
+        check_source_unchanged(source, signature)
         audio_duration = mapping["m4a_duration"]
         performance["extraction_seconds"] = time.monotonic() - extraction_started
         chunk_count = math.ceil(audio_duration / args.chunk_seconds)
@@ -945,7 +972,7 @@ def process_file(source, outputs, args, runtime, get_models):
                 performance["model_load_seconds"] += time.monotonic() - tick
                 progress("decoding", 0, 1)
                 tick = time.monotonic()
-                audio = decode(outputs["m4a"], left, right - left, args, models.np)
+                audio = decode(audio_path, left, right - left, args, models.np)
                 performance["decode_seconds"] += time.monotonic() - tick
                 tick = time.monotonic()
                 rows, tags = models.analyze(audio, left, progress)
@@ -1015,9 +1042,10 @@ def process_file(source, outputs, args, runtime, get_models):
             staged = cache / (kind + ".publish")
             atomic_bytes(staged, data)
             publish(outputs[kind], staged, kind, state, state_path)
+        cleanup_legacy_audio(outputs, state, state_path)
         manifest = {
             **metadata, "configuration": config, "outputs": {
-                kind: state["artifacts"][kind] for kind in ["m4a", *publications]
+                kind: state["artifacts"][kind] for kind in publications
             },
             "performance": {
                 **performance, "elapsed_seconds": time.monotonic() - started,
@@ -1037,6 +1065,7 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("input", "output-dir", "model-dir", "ffmpeg", "ffprobe"):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument("--temp-audio-dir", default=r"D:\Downloads\Transfer\m4a")
     parser.add_argument("--language", choices=LANGUAGES, default="auto")
     parser.add_argument("--backend", choices=BACKENDS, default="auto")
     parser.add_argument("--device", choices=DEVICES, default="cpu")

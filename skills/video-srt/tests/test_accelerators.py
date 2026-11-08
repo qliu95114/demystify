@@ -4,8 +4,10 @@ import sys
 import unittest
 from unittest import mock
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+SKILLS = Path(__file__).resolve().parents[2]
+SCRIPTS = SKILLS / "model-prepare" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import asr_backends
 import accelerated_sensevoice as accelerator
 import transcribe

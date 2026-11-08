@@ -5,11 +5,13 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+SKILLS = Path(__file__).resolve().parents[2]
+SCRIPTS = SKILLS / "model-prepare" / "scripts"
+VIDEO_SCRIPTS = SKILLS / "video-srt" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import asr_backends as routing
 
-SPEC = importlib.util.spec_from_file_location("multilingual_engine", SCRIPTS / "transcribe.py")
+SPEC = importlib.util.spec_from_file_location("multilingual_engine", VIDEO_SCRIPTS / "transcribe.py")
 engine = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(engine)
 

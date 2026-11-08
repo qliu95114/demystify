@@ -119,6 +119,36 @@ class ModelSetupTests(unittest.TestCase):
         self.assertEqual(model.read_bytes(), b"existing invalid but must survive failed replacement")
         self.assertEqual(list(target.glob(".model-stage-*")), [])
 
+    def test_update_refreshes_cached_model_and_keeps_hash_validation(self):
+        target = self.root / "cache"
+        model = target / "package" / "model.onnx"
+        model.parent.mkdir(parents=True)
+        model.write_bytes(b"old cached model")
+        archive = self.archive()
+
+        def fake_download(url, destination):
+            destination.write_bytes(archive.read_bytes())
+
+        with patch.object(setup, "download", side_effect=fake_download) as download:
+            setup.provision(target, update_models=True)
+        download.assert_called_once()
+        self.assertEqual(model.read_bytes(), self.data)
+        self.assertEqual(list(target.glob(".model-stage-*")), [])
+
+    def test_failed_update_preserves_cached_model(self):
+        target = self.root / "cache"
+        model = target / "package" / "model.onnx"
+        model.parent.mkdir(parents=True)
+        model.write_bytes(b"existing model")
+        archive = self.archive(payload=b"tampered")
+
+        def fake_download(url, destination):
+            destination.write_bytes(archive.read_bytes())
+
+        with patch.object(setup, "download", side_effect=fake_download), self.assertRaises(ValueError):
+            setup.provision(target, update_models=True)
+        self.assertEqual(model.read_bytes(), b"existing model")
+
     def test_reject_unexpected_download_origin(self):
         with self.assertRaises(ValueError):
             setup.download("https://example.com/model", self.root / "out")

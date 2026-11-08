@@ -1,201 +1,112 @@
 ---
 name: video-srt
-description: Generate same-named SRT subtitles from videos using local SenseVoice (CPU, Intel NPU, Intel GPU, or AMD GPU) or multilingual Whisper (CPU). Supports Chinese, Cantonese, English, Japanese, Korean, French, German, Spanish, Portuguese and Italian. Checks and optionally installs Windows prerequisites, extracts M4A, and uses VAD/music detection without cloud uploads or repeated LLM calls. Use for video to SRT, local ASR, batch subtitles, 视频转字幕, or 语音转文字.
+description: 使用本地 SenseVoice 或多语言 Whisper 为视频生成同名 SRT 字幕，支持批量处理及可选 Intel／AMD 加速。支持中、英、日、韩、粤、法、德、西、葡、意语。用于视频转字幕、本地 ASR 或批量转录。
 ---
 
-# Video SRT
+# 视频字幕
 
-Use the included scripts, not an LLM transcription loop. They extract audio without
-changing the original video and run local models to create subtitles.
+使用本地脚本识别音频并生成字幕，不让 LLM 分段转写。原视频不修改，
+媒体不会上传。
 
-## Workflow
+## 工作流程
 
-1. Resolve the input file/folder and output location. Default output is
-   `.runtime\output` inside this skill, **not alongside the source video**.
-   Pick the spoken language when known; use `auto` otherwise. Supported:
-   Mandarin (`zh`), English (`en`), Japanese (`ja`), Korean (`ko`), Cantonese (`yue`),
-   French (`fr`), German (`de`), Spanish (`es`), Portuguese (`pt`), Italian (`it`).
-   `-Backend auto` routes the added five languages to Whisper small and the original
-   five to SenseVoiceSmall. For broad automatic identification use
-   **`-Backend whisper -Language auto`**; `-Language auto` alone retains the
-   five-language SenseVoice default. See [model evidence](references/languages.md).
-2. Run `scripts\Invoke-VideoSrt.ps1` with `-NoProfile`. Prefer `pwsh`; Windows
-   PowerShell 5.1 is also supported. Use `-InstallMissing` when the user authorizes
-   installation. Setup checks Python, FFmpeg/FFprobe, the isolated environment,
-   packages and model hashes, installing only missing/incompatible requirements.
-3. Let the script run through all files. Do not ask an LLM to process each chunk.
-   It extracts M4A, runs CPU SenseVoice or Whisper + Silero VAD, detects music/speech with
-   Zipformer, recovers likely missed vocal regions, and writes video-aligned SRT.
-   CPU remains the default. SenseVoice supports explicit `-Device npu`,
-   `intel-gpu`, or `amd-gpu`. Intel targets use OpenVINO; AMD uses DirectML.
-   Audio features, CTC, VAD and music detection remain on CPU. Accelerator paths
-   verify their exact target and never silently assign model nodes to CPU.
-   Whisper acceleration and other NPU vendors are unsupported. Compilation can
-   take time and an accelerator is not necessarily faster than CPU.
-4. For a long batch, run one persistent process and retain its log. Do not run
-   concurrent copies against the same output files. Rerun the same command after
-   interruption to reuse matching checkpoints; never claim completion just
-   because a background process started.
-5. Check the exit code, per-file manifests, nonempty SRT for speech-containing
-   videos, and reported `no_speech`/warnings. Summarize actual outputs and any
-   uncertain timing. Never claim the recognized words are manually verified.
-   For performance comparisons, use fresh output directories, the same audio
-   track/settings, and report cold compilation separately from warm model-cache
-   runs. Completed-output/checkpoint reuse is not an inference benchmark.
+1. 确认视频、输出目录和口语。默认输出到 `D:\ai\.runtime\output`，
+   不放在原视频旁。已知语言时明确指定；否则使用 `auto`。
+2. 运行 `scripts\Invoke-VideoSrt.ps1`。PowerShell 7 推荐，也支持 5.1。
+   只有用户授权安装／下载时才加 `-InstallMissing`。准备流程委托给
+   `model-prepare`，缺少模型时不会未经授权下载。
+3. 默认使用 CPU。SenseVoice 支持中、英、日、韩、粤语；法、德、西、葡、意语
+   自动选择 Whisper small。`-Language auto` 默认仍走 SenseVoice；
+   需要广泛语言识别时指定 `-Backend whisper -Language auto`。
+4. SenseVoice 可选 `-Device npu`、`intel-gpu` 或 `amd-gpu`。加速器不可用时会报错，
+   不静默回退 CPU；Whisper 不支持这些加速选项。加速不保证更快。
+5. 中断后确认旧进程已结束，再运行相同命令续跑。检查退出码、清单、SRT 和警告；
+   空字幕须结合 `no_speech` 判断，不能当作识别成功。
 
-## Run
+音频临时文件默认写入 `D:\Downloads\Transfer\m4a`，每次运行使用独立子目录。
+字幕和相关结果完成后，程序会删除本次导出的 M4A；发生错误或中断时也会清理。
+因此重跑时会重新提取音频，但仍可复用已完成的识别分块。不会删除该目录中的其他文件。
+可用 `-TempAudioDirectory` 更改临时目录。
 
-From the skill directory:
+更新选中的 ASR 模型可用 `-UpdateModels`，只更新模型文件，不升级依赖；
+下载仍须通过 `model-prepare` 清单中的 SHA-256 校验。
+
+## 常用命令
+
+单个视频：
 
 ```powershell
 pwsh -NoProfile -File .\scripts\Invoke-VideoSrt.ps1 `
-  -InputPath 'D:\Videos\episode.mkv' -Language zh -InstallMissing
+  -InputPath 'D:\Videos\episode.mkv' -Language zh
 ```
 
-Folder, preserving subdirectories:
+批量递归：
 
 ```powershell
 pwsh -NoProfile -File .\scripts\Invoke-VideoSrt.ps1 `
-  -InputPath 'D:\Videos\Series' -Recurse -Language zh -InstallMissing
+  -InputPath 'D:\Videos\Series' -Recurse -Language zh
 ```
 
-French (automatically uses Whisper):
+法语自动使用 Whisper：
 
 ```powershell
 pwsh -NoProfile -File .\scripts\Invoke-VideoSrt.ps1 `
-  -InputPath 'D:\Videos\french.mkv' -Language fr -InstallMissing
+  -InputPath 'D:\Videos\french.mkv' -Language fr
 ```
 
-Intel NPU (SenseVoice only, optional dependencies installed with consent):
+授权安装缺少组件时，加 `-InstallMissing`；更新模型时加 `-UpdateModels`。
+更多参数和故障排除见[使用说明](references/usage.md)。
 
-```powershell
-pwsh -NoProfile -File .\scripts\Invoke-VideoSrt.ps1 `
-  -InputPath 'D:\Videos\episode.mkv' -Language zh -Device npu -InstallMissing
-```
+## 必须遵守
 
-Intel or AMD GPU:
+- 保留原视频和现有字幕；不得覆盖无关文件。AAC／ALAC 音频可直接提取；
+  其他编码只有在用户允许有损转换后才用 `-AllowAacEncode` 转为 AAC。
+- 默认使用第一条音轨。先确认音轨顺序，不混用解说、配音或其他语言。
+- SRT 使用原视频播放时间，保留静音和间隔；不得拼接语音来伪造时间轴。
+- 音乐检测仅是粗略判断，音乐与对白可能重叠；不得据此删除内容。
+- 不执行广告分类、剪辑、翻译、说话人识别或剧情分析。用户另行要求剪切建议时，
+  才应用下方规则；不修改完整 SRT、原视频或编码队列。
+- ASR 可能误识人名、歌词、口音、重叠或嘈杂语音。识别结果不是人工校对，
+  估算字幕分句也不是逐词对齐。静音文件须明确报告。
+- 不上传媒体。安装时的网络仅用于获授权的软件和公开模型下载。
 
-```powershell
-pwsh -NoProfile -File .\scripts\Invoke-VideoSrt.ps1 `
-  -InputPath 'D:\Videos\episode.mkv' -Language zh -Device intel-gpu -InstallMissing
+## 剪切建议报告
 
-pwsh -NoProfile -File .\scripts\Invoke-VideoSrt.ps1 `
-  -InputPath 'D:\Videos\episode.mkv' -Language zh -Device amd-gpu -InstallMissing
-```
+仅在用户要求剪切建议或截图报告时适用；不重新识别、不自动剪辑。
 
-An existing model cache can be imported with `-ModelSourceDir 'D:\Models'`.
-Files are checked against pinned hashes before reuse. Once setup succeeds, omit
-`-InstallMissing`; cached inference runs without network access.
+- 报告交付 UTF-8 HTML，含按集说明、参数表、导航和实际嵌入的截图／联系图。
+  页面须离线可读；图片缺失要明确标出。
+- 所有时间同时显示秒数和 `hh:mm:ss.sss`，如 `99.400 秒（00:01:39.400）`。
+  区间端点分别换算；按毫秒四舍五入并正确进位，小时不得 24 小时回绕。
+  计算保留原始精度，不因显示格式改变参数。
+- 标明原视频／中间文件时间轴、时间点／时长、保留／删除区间及步骤依赖。
+  `-revert` 的 `lastsecs` 是保留尾段时长，须另列实际删除区间。
+- 交付前检查时间一致、图片可见、页面可离线打开，并说明 ASR 时间为近似值、
+  未复核边界和未执行的编码操作。回复提供 HTML 路径，时间也用双格式。
 
-## Required behavior
+## 片头规则
 
-- Preserve the original media and existing subtitles. Generated artifacts go to
-  the output directory, with the source basename. Never overwrite unrelated files.
-- AAC/ALAC audio is stream-copied into M4A. Other codecs **cannot** simply be
-  renamed to M4A. Stop and explain, or use `-AllowAacEncode` only when lossy AAC
-  conversion is authorized. Video is never re-encoded.
-- Default is audio stream `0` (first audio track); `-AudioStream 1` selects the
-  second. Do not mix commentary, dubbing, or alternate-language tracks.
-- SRT timestamps target the original video's playback timeline, retaining
-  silence and gaps. Never concatenate VAD speech to invent a new timeline.
-- Music detection is a coarse five-second model estimate, **not** proof that
-  speech is absent. Background score can overlap dialogue. Keep ads, previews,
-  narration and lyrics when recognized; do not silently remove them.
-- No ad classification, cutting, translation, speaker identification or semantic
-  editing is performed by the transcription scripts. Those are separate requests,
-  not prerequisites for SRT. When cut recommendations are explicitly requested,
-  apply the general and series-specific cut policies below without modifying the
-  full SRT or source.
-- Raw ASR/event/token evidence and optional music scores are retained separately.
-  Empty/punctuation-only recognition is not rendered as a subtitle cue.
-  Whisper does not supply SenseVoice emotion/event tags or token timing in this
-  configuration; keep unavailable values explicit, never fabricate them.
-- A silent/no-speech file must be explicitly reported, not disguised as a
-  successful transcript. Model errors and unsupported inputs must surface.
-- No media is uploaded. Network access during setup is limited to software
-  installation and public model downloads; no API key or paid LLM is needed.
+仅用户要求剪切建议时适用，不修改字幕、视频或编码队列。
 
-## 剪切建议：报告格式与时间表示
+- 先抽帧确认片名／集数卡；“开头五秒”可能是许可证或出品标。
+  按集定位无广告、可读画面，不套用旧时间点。常驻台标不是广告。
+- 片名卡带广告、扫码或冠名口播时不保留；若单一连续剪切会带入卡片间广告，
+  放弃该卡片，除非用户明确要求分段剪辑。不得为保留卡片删除之前的冷开场／剧情。
+- 报告说明所留卡片或放弃原因；边界不确定时标注待复核。
+  去广告规则优先于剧集提前量。
 
-仅在用户要求剪切建议、剪切依据或截图报告时应用，不重新识别音频，
-不自动执行剪切或修改编码队列。
+## 剧集专属剪切规则
 
-- **HTML交付**：面向人工阅读的“剪切依据与截图”报告必须输出为UTF-8
-  `.html`（例如`cut-report.html`），不能只交付Markdown或截图文件路径。
-  转换已有报告时保留原始证据，不改变已经确认的剪切参数。
-- **离线可读**：使用清晰的标题、按剧集组织的依据、参数表和页内导航。
-  将截图／联系图实际嵌入页面并提供图注，支持放大查看；优先使用内嵌图片，
-  不依赖网络字体、CDN或外部服务。图片缺失时明确标注，不显示为已核实。
-- **双时间格式**：所有剪切起点、终点、首删／尾删时长、保留／删除区间、
-  总时长、分步参数及正文／截图图注中引用的时间，必须同时显示秒数和
-  `hh:mm:ss.sss`，例如`99.400 秒（00:01:39.400）`。
-  区间的两个端点分别转换；`0`也显示为`0.000 秒（00:00:00.000）`。
-- **统一计算**：双格式由同一个数值生成，以毫秒精度四舍五入并正确进位，
-  不使用会在24小时后回绕的时钟格式；保留原始高精度数值作为计算依据。
-  双格式只改变展示，不因格式化重算或覆盖队列中的参数。
-- **区分时间轴与语义**：明确标注原视频／中间文件时间轴、时间点／时长、
-  保留／删除范围及分步依赖。`-revert`的`lastsecs`表示保留尾段长度，
-  不能误标为普通尾删；同时给出实际删除区间的双格式时间。
-- **交付前核对**：核对双格式数值一致、图片能够显示、页面可离线打开，
-  并保留ASR近似时间、待复核边界和未执行编码等说明。最终回复提供HTML路径，
-  回复中列出的剪切时间也使用双格式。
+仅在用户要求分析剪切点、尾删时长或报告时适用。
 
-## 剪切建议：通用片头起点
+- **《遮天》《吞噬星空》**：保留片尾知识、问答、科普及设定资料卡；
+  删除广告、商品／游戏推广、扫码和关注引导。结合画面、字幕和 ASR 核实边界；
+  保留完整问答及无对白资料卡展示时间，不确定时标注待复核。
+  `lastsecs = 原视频总时长 - 最后保留内容终点`；若保留至片尾则为 `0`。
+  广告夹在保留内容间时列出分段区间，说明单纯首尾剪切无法完成。
+- **《兰香如故》**：先按通用规则确定无广告正片起点，再仅一次提前 5 秒：
+  `startsecs = max(0, 原起点 - 5)`。同时报告原起点和最终起点，核实是否包含集数牌。
+  若提前会带入广告或集数牌本身含广告，则不保留该牌、不强制提前。
+  更新建议时不得重复减 5 秒；不改变 `lastsecs`。
 
-仅在用户要求剪切建议时应用于所有剧集，不改变完整字幕生成流程，
-也不自动执行剪切或修改编码队列。
-
-- **保留片名／集数画面**：优先从正片前无广告的片名卡或带集数的画面开始，
-  保留清晰可读的展示过程，再接入正片；不要一律从首句对白或卡片结束处开始。
-  根据实际画面确定起点，不机械套用固定秒数或上一集参数。
-- **去广告优先**：如果片名卡／集数画面带有广告、冠名口播或扫码引流，
-  就不保留该画面，改从广告结束后的无广告卡片或正片开始。
-  常驻台标本身不等同于广告。若卡片本身干净、但卡片与正片之间夹着广告，
-  单一首尾剪切方案也应放弃该卡片，不能为保留它而带入广告；
-  用户另行要求分段保留时，才列出分段剪切方案。
-- 抽帧确认卡片及广告边界，保护首句对白和无对白剧情。
-  若卡片之前已有正片／冷开场，不得为从卡片开始而删掉这部分剧情。
-  报告说明起点保留了哪种卡片，或因广告放弃卡片的原因；不确定时标注待复核。
-- 本规则的去广告要求优先于各剧固定提前量（包括兰香如故的提前5秒规则）。
-
-## 剪切建议：遮天、吞噬星空
-
-仅在用户要求分析剪切点、计算尾删时长或生成剪切建议报告时应用以下规则；
-不改变字幕生成流程，也不自动执行剪切。
-
-- **保留补充内容**：除本集正片外，尾部的小知识、问答环节、科普讲解、
-  角色／设定资料卡等有信息价值的补充内容都计入保留范围。
-  不要在正片结束或片尾音乐开始时直接截断，也不要因资料卡没有对白而删除。
-- **去掉广告及引流**：广告、商品或游戏推广、扫码关注／支付、求关注、
-  点赞投币等宣传引导段落应列为删除范围；即使由剧中角色讲述，
-  或采用问答、知识卡的包装，也不能当作科普保留。
-- **逐集确认边界**：结合画面、已有字幕及 ASR 判断补充内容和宣传的实际边界，
-  不仅凭音乐分数、静音或关键词判定。保留完整问题和答案，
-  为无对白的文字资料卡保留完整展示时间；无法明确区分时标注待复核。
-- **尾删计算**：连续保留区间的终点应放在最后一个需保留的补充环节结束之后，
-  `lastsecs = 原视频总时长 - 保留终点`。若补充信息一直延续到文件末尾，
-  `lastsecs = 0`，不要机械沿用历史集数的尾删参数。
-- **广告夹在需保留内容之间**：分别列出保留区间和广告删除区间，
-  明确说明仅靠 `startsecs` / `lastsecs` 无法完成，需要分段剪切再拼接；
-  不得为了去广告而丢弃后面的知识／问答，也不能把夹杂广告的单一区间称为已去广告。
-- 报告应说明保留了哪些补充环节、去掉哪些宣传及其时间依据。
-  原始 SRT／ASR 仍保留所有识别内容；未经用户明确要求，不修改视频或编码队列。
-
-## 剪切建议：兰香如故
-
-仅在用户要求片头剪切建议或生成剪切建议报告时应用，不改变字幕生成流程，
-也不自动修改视频或编码队列。
-
-- **保留片头集数信息**：先按原方法确定本集正片起点，再将候选起点提前5秒：
-  `startsecs = max(0, 原计算起点秒数 - 5)`。
-  例如原计算值 `02:08`（128秒），无广告且包含集数画面时使用 `02:03`（123秒）。
-- 提前5秒只应用一次，始终基于未调整的原计算值；更新已有建议时，
-  不要在已经提前过的结果上重复减5秒。此规则仅适用于兰香如故的片头，
-  不改变保留终点或 `lastsecs`。
-- 报告同时列出原计算起点和最终起点，并说明是否保留集数牌。
-  结合抽帧确认集数信息；若提前5秒仍未包含无广告的集数牌，按通用规则定位卡片。
-  若提前会带入广告，或集数画面本身带广告，则不保留该集数画面，
-  改从广告结束后的无广告卡片或正片开始，不强制减5秒；无法判断时标注待复核。
-
-See [reference](references/usage.md) for parameters, outputs, installation,
-troubleshooting and validation commands.
+参数、输出、验证和模型支持见[使用说明](references/usage.md)。

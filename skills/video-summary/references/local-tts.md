@@ -11,6 +11,10 @@
 `transformers==4.57.3`、`accelerate==1.12.0`。
 在 Intel Core Ultra 7 165H 上以 FP32、8 Torch 线程、2 interop 线程运行。
 应先核对安装版本，不在工作的 ASR 环境里覆盖 Torch。
+`model-prepare` 可在 `D:\ai\.runtime\qwen-cpu-env` 使用独立 CPU
+依赖环境，并复用 `D:\ai\.runtime\models` 中的 CustomVoice 0.6B 或 1.7B
+模型；0.6B 检查点已包含 `speech_tokenizer` 权重。加载本地检查点时，该目录
+必须位于模型文件夹内，供 Qwen 加载器离线查找。
 
 ```python
 import torch
@@ -35,7 +39,7 @@ with torch.inference_mode():
     )
 ```
 
-CustomVoice 成功生成时虽有缺失 SoX／flash-attn 警告，但该路径没有因此失败；
+CustomVoice 成功生成时虽有缺少 SoX／flash-attn 的警告，但该流程仍正常完成；
 不要仅为消除无关警告安装额外工具。其他 API 是否需要它们应单独验证。
 
 1.7B CustomVoice 的一次下载约 4.52 GB：
@@ -62,9 +66,9 @@ CustomVoice 成功生成时虽有缺失 SoX／flash-attn 警告，但该路径�
 装到同一 Torch 环境，也不要为实验降级已工作的 CPU 环境。
 
 - FP32 在模型搬到 GPU 时显存分配失败。
-- FP16 权重成功搬到明确选择的 AMD 设备，但生成遇到 inference tensor
+- FP16 权重成功搬到明确选择的 AMD 设备，但生成遇到推理张量
   `version_counter` 兼容错误。
-- 用等价 no-grad 执行继续测试后，token gather／concat 等步骤仍失败。
+- 改用等价的无梯度模式后，token gather／concat 等步骤仍失败。
   某些底层错误以 `UnicodeDecodeError` 表现，不能简单认定是文案编码问题。
 - 显式在 CPU 做 logits 处理与采样并记录次数后，仍未产生完整样音。
   这类尝试属于 AMD 模型计算＋CPU 控制，不得标成全 GPU 推理。
@@ -76,7 +80,7 @@ CustomVoice 成功生成时虽有缺失 SoX／flash-attn 警告，但该路径�
 ## Intel NPU：识别和导出不等于成功加速
 
 OpenVINO 2026.1.0 能识别 Intel AI Boost NPU 和 Intel Arc iGPU。
-官方 OpenVINO notebook 的 Qwen helper 成功把现有 CustomVoice 权重导出
+官方 OpenVINO notebook 中的 Qwen 辅助脚本成功把现有 CustomVoice 权重导出
 为 IR，转换约 113 秒；这是转换时间，不是语音合成时间。
 
 - 显式使用 NPU 加载完整流水线，在动态输入 encoder 的 Pad 编译中失败，
@@ -88,7 +92,7 @@ OpenVINO 2026.1.0 能识别 Intel AI Boost NPU 和 Intel Arc iGPU。
 
 CustomVoice 并不需要参考音频 encoder。未来适配应避免无谓编译未使用组件，
 并重新导出 NPU 支持的静态图；不要把当前失败永久写成“Qwen 不支持 NPU”。
-社区实现的 Intel GPU＋NPU streaming decoder 卸载是另一条路径，
+社区实现的 Intel GPU＋NPU 流式解码器卸载是另一条路径，
 与纯 NPU 不同，仍需严格验证实际组件设备和端到端时间。
 
 ## 实验报告必须保留
@@ -96,7 +100,7 @@ CustomVoice 并不需要参考音频 encoder。未来适配应避免无谓编译
 记录设备名称、驱动／运行库、模型与精度、实际参数或编译组件设备、
 CPU 控制操作、加载与编译时间、合成时间、原始音频长度、退出码、
 异常日志、检查结果和最终是否添加音轨。
-异常被捕获后 shell 退出 0 不代表通过，必须读取报告的 `status`。
+异常被捕获后终端退出码为 0 不代表通过，必须检查报告的 `status`。
 禁止静默回退后把 CPU 音频命名为 AMD GPU 或 Intel NPU。
 
 ## 上游资料

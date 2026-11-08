@@ -1,143 +1,111 @@
-# video-srt reference
+# 视频字幕使用说明
 
-## Components
+## 组成与运行环境
 
-| File | Purpose |
+| 文件 | 用途 |
 |---|---|
-| `scripts\Invoke-VideoSrt.ps1` | One-command entry point; preflight and worker invocation |
-| `scripts\Setup-VideoSrt.ps1` | Check/install tools, create isolated environment, prepare models |
-| `scripts\setup_models.py` | Verify runtime/model hashes; import cache or download models safely |
-| `scripts\asr_backends.py` | Shared backend/language routing and validation |
-| `scripts\accelerated_sensevoice.py` | Explicit OpenVINO/DirectML SenseVoice acceleration, fixed-shape masking and CTC |
-| `scripts\models.json` | Public model release URLs and pinned SHA-256 file hashes |
-| `scripts\requirements.txt` | Local CPU Python dependencies |
-| `scripts\transcribe.py` | Media extraction, chunked ASR, music scores, checkpoints and SRT |
-| `tests` | Python standard-library unit tests; no test package installation |
+| `scripts\Invoke-VideoSrt.ps1` | 转录入口 |
+| `scripts\Setup-VideoSrt.ps1` | 检查媒体工具并调用 `model-prepare` |
+| `scripts\transcribe.py` | 提取音频、识别、断点续跑并生成字幕 |
 
-All skill code stays here. By default, the virtual environment, model cache,
-checkpoints and output files stay under the skill's ignored `.runtime` directory.
-Do not commit models, private transcripts, source media or the virtual environment.
-`-RuntimeDir` and `-OutputDirectory` explicitly override those locations.
+要求 Windows x64、PowerShell 5.1 或 7、CPython 3.11–3.14 x64、FFmpeg 和
+FFprobe。ASR 默认运行于 CPU，不需要 CUDA、PyTorch 或独立 GPU。
+依赖安装在 `D:\ai\.runtime\venv`，模型位于 `D:\ai\.runtime\models`。
+默认字幕输出为 `D:\ai\.runtime\output`，M4A 临时目录为
+`D:\Downloads\Transfer\m4a`。
 
-## Requirements and installation
+SenseVoice 可选 Intel NPU／GPU（OpenVINO）或 AMD GPU（DirectML）。
+只有用户授权并指定加速器时才安装对应依赖。Whisper 不支持此加速适配器。
 
-Windows x64; PowerShell 5.1 or 7; CPython 3.11-3.14 x64; FFmpeg and FFprobe.
-Both ASR backends run on CPU, so CUDA, PyTorch and a GPU are not required. Allow several
-GB of RAM and disk for dependencies, models, audio and intermediate results.
-
-SenseVoice additionally supports explicit `-Device npu`, `intel-gpu`, or
-`amd-gpu`. Intel targets use OpenVINO; AMD uses ONNX Runtime DirectML. Optional
-pinned dependencies are installed only when an accelerator is requested with
-`-InstallMissing`. The bundled sherpa-onnx runtime is not redirected; a separate
-adapter executes the same hash-pinned SenseVoice ONNX weights. Whisper and other
-NPU vendors are not supported by this adapter.
+## 安装和检查
 
 ```powershell
-# Install only missing tools/packages/models; no media processing yet.
+# 获准后安装缺少的工具、依赖和模型。
 pwsh -NoProfile -File .\scripts\Setup-VideoSrt.ps1 -InstallMissing
 
-# Reuse an already downloaded model directory instead of downloading again.
+# 从已下载的目录导入经校验的 ASR 模型。
 pwsh -NoProfile -File .\scripts\Setup-VideoSrt.ps1 `
   -InstallMissing -ModelSourceDir 'D:\Models'
 
-# Check readiness using local files only.
+# 只检查本地环境，不安装或下载。
 pwsh -NoProfile -File .\scripts\Setup-VideoSrt.ps1
 ```
 
-If Python or FFmpeg is missing and installation was authorized, setup uses
-`winget` with exact package IDs `Python.Python.3.12` and `Gyan.FFmpeg`, user scope.
-It does not upgrade working system installations. If `winget`/App Installer is
-unavailable or policy blocks it, the script stops with an actionable message:
-install the missing tool manually, reopen PowerShell and rerun. No silent fallback
-to a cloud service or executable downloaded from an arbitrary mirror.
+安装使用 `winget` 的精确包 ID `Python.Python.3.12` 和 `Gyan.FFmpeg`，不升级已有系统软件。
+若 `winget` 不可用或受策略限制，脚本会报错并要求手动安装，不会改用未知来源。
+ASR 模型只从官方发布源获取，并按
+`skills\model-prepare\scripts\models.json` 中的 SHA-256 校验；仅处理清单所需文件。
+哈希用于固定模型字节，不代表上游签名或准确性保证。重新分发前请查看模型许可。
 
-Python packages are installed only inside `.runtime\venv`. Model downloads use the
-official `k2-fsa/sherpa-onnx` release assets. Required extracted model files are
-SHA-256 checked against `models.json`; archive links and unrequested paths are
-never extracted. These hashes pin the model bytes used by this skill, not an
-upstream signature or guarantee of model accuracy. Review model licenses at their
-upstream sources before redistribution.
+默认准备所选 ASR 模型、Silero VAD 和 Zipformer 音频标签模型。
+Whisper 压缩包约 639 MB，只在选用 Whisper 时需要；只安装清单指定的 INT8 文件。
+成功准备后可离线运行。
 
-The model set is the selected ASR backend (SenseVoice int8 or multilingual Whisper
-small int8), Silero VAD, and Zipformer-small AudioSet int8. Whisper's official
-archive is about 639 MB; it is only needed for that backend. Archives may also
-contain unused float32 weights; only required int8 files and labels are installed. Successful cached runs
-do not need the network.
-
-## Invocation parameters
-
-| Parameter | Default | Meaning |
-|---|---|---|
-| `-InputPath` | Required | Literal path to a video or directory; quote spaces, brackets and Unicode |
-| `-OutputDirectory` | `.runtime\output` | M4A/SRT/JSON destination, separate from original media |
-| `-Language` | `auto` | `auto`, `zh`, `en`, `ja`, `ko`, `yue`, `fr`, `de`, `es`, `pt`, `it` |
-| `-Backend` | `auto` | Routes `fr/de/es/pt/it` to Whisper, others including `auto` to SenseVoice; can explicitly select `sensevoice` or `whisper` |
-| `-Device` | `cpu` | `cpu`, Intel `npu`, `intel-gpu`, or `amd-gpu`; accelerators are SenseVoice-only and fail explicitly when unavailable |
-| `-GpuDeviceId` | `-1` | Auto-select matching Intel/AMD GPU; override OpenVINO/DirectML adapter index on multi-GPU systems |
-| `-AudioStream` | `0` | Zero-based index among audio streams, not absolute stream index |
-| `-Threads` | `4` | CPU inference threads; lower on a shared/busy machine |
-| `-ChunkSeconds` | `300` | Decode in bounded chunks, with boundary handling/checkpoints |
-| `-Recurse` | Off | Include nested directories and preserve relative paths |
-| `-InstallMissing` | Off | Permit installation of missing prerequisites/model downloads |
-| `-ModelSourceDir` | None | Copy verified required files from an existing cache |
-| `-PythonPath` | Auto-detected | Explicit compatible interpreter used for environment creation |
-| `-RuntimeDir` | `.runtime` | Environment and model cache directory |
-| `-AllowAacEncode` | Off | Explicitly permit conversion of unsupported source audio to AAC |
-| `-SkipMusic` | Off | Skip the extra music/speech detector and detector-guided gap recovery |
-| `-Force` | Off | Permit replacing owned artifacts when input/settings change; not arbitrary overwrite |
-
-Examples:
+## 常用命令
 
 ```powershell
-# English video; first run installs prerequisites if necessary.
+# 单个视频
 pwsh -NoProfile -File .\scripts\Invoke-VideoSrt.ps1 `
-  -InputPath 'D:\Videos\Lecture [1].mp4' -Language en -InstallMissing
+  -InputPath 'D:\Videos\Lecture [1].mp4' -Language en
 
-# Second audio track; permit AAC conversion if the source is AC-3, Opus, etc.
+# 第二条音轨
 pwsh -NoProfile -File .\scripts\Invoke-VideoSrt.ps1 `
-  -InputPath 'D:\Videos\movie.mkv' -AudioStream 1 -Language zh -AllowAacEncode
+  -InputPath 'D:\Videos\movie.mkv' -AudioStream 1 -Language zh
 
-# Lower CPU usage, custom destination, recursive batch.
+# 递归处理目录
 pwsh -NoProfile -File .\scripts\Invoke-VideoSrt.ps1 `
   -InputPath 'D:\Videos\Series' -OutputDirectory 'D:\Subtitles' `
   -Recurse -Threads 2 -Language zh
 ```
 
-For French, German, Spanish, Portuguese and Italian, use `-Language fr`, `de`,
-`es`, `pt`, or `it`; the default backend selector chooses Whisper automatically.
-To prepare only that backend, run `Setup-VideoSrt.ps1 -Backend whisper -InstallMissing`.
-For unknown-language audio that may include these languages, explicitly use
-`-Backend whisper -Language auto`. **`-Language auto` alone still uses SenseVoice's
-five-language detector**, preserving previous behavior.
+法、德、西、葡、意语会自动使用 Whisper。未知语言需要宽范围自动识别时指定
+`-Backend whisper -Language auto`；单独 `-Language auto` 仍使用 SenseVoice。
+Whisper 通常较慢，不提供 SenseVoice 情绪／事件标签；当前导出使用 VAD 时间，
+不提供逐词对齐。详见[语言支持](languages.md)。
 
-Whisper is generally slower on CPU and lacks SenseVoice emotion/event tags.
-Its current export configuration uses VAD timing, not token-level alignment.
-See [language support and official sources](languages.md) for the documented model
-scope, the five-language checkpoint versus 50-language research distinction, and
-the Cantonese exception.
+## 参数
 
-## Output and repeat runs
+| 参数 | 默认值 | 说明 |
+|---|---|---|
+| `-InputPath` | 必填 | 视频文件或目录；按字面路径处理，不支持通配符 |
+| `-OutputDirectory` | `<RuntimeDir>\output` | 输出目录，与原视频分开 |
+| `-Language` | `auto` | `auto`、`zh`、`en`、`ja`、`ko`、`yue`、`fr`、`de`、`es`、`pt`、`it` |
+| `-Backend` | `auto` | `auto`、`sensevoice` 或 `whisper` |
+| `-Device` | `cpu` | `cpu`、`npu`、`intel-gpu`、`amd-gpu`；加速器仅适用于 SenseVoice |
+| `-GpuDeviceId` | `-1` | 自动选择匹配显卡，或指定 OpenVINO／DirectML 序号 |
+| `-AudioStream` | `0` | 从 0 开始的音轨序号，范围 0–100 |
+| `-Threads` | `4` | CPU 推理线程数，范围 1–32 |
+| `-ChunkSeconds` | `300` | 分块时长，范围 30–1800 秒 |
+| `-Recurse` | 关闭 | 递归处理子目录 |
+| `-InstallMissing` | 关闭 | 允许安装缺少的依赖和下载模型 |
+| `-UpdateModels` | 关闭 | 更新选中的模型文件，不更新 Python 包 |
+| `-AllowAacEncode` | 关闭 | 允许将非 AAC／ALAC 音频有损转成 AAC |
+| `-SkipMusic` | 关闭 | 跳过音乐检测及其辅助的漏语音恢复 |
+| `-Force` | 关闭 | 允许替换归本工具所有、且校验匹配的旧产物 |
+| `-PythonPath` | 自动检测 | 创建环境所用的 Python |
+| `-ModelSourceDir` | 无 | 导入已有模型缓存 |
+| `-RuntimeDir` | `D:\ai\.runtime` | 环境和模型目录 |
+| `-TempAudioDirectory` | `D:\Downloads\Transfer\m4a` | 临时 M4A 目录；每次运行使用独立子目录并在退出时清理 |
 
-Each video produces `samename.m4a`, `samename.srt`, `samename.asr.json`,
-`samename.manifest.json`, and (unless skipped) `samename.music.json`.
-Intermediate files/checkpoints are under the output directory's `.video-srt`
-folder. A manifest is the completion record; a partially written M4A or checkpoint
-is not proof of success.
+`Setup-VideoSrt.ps1` 提供安装、Python／模型目录、后端、语言和设备等准备参数，
+不接收转录输入参数。
 
-Run the same command again to reuse matching completed results/checkpoints.
-Changed input, settings or models must not reuse stale transcription. Duplicate
-source basenames mapping to the same destination are rejected rather than silently
-overwritten. Recursive batches preserve relative directories.
+## 输出与续跑
 
-Manifests include `performance` (this invocation's extraction, model load,
-audio decode, analysis and elapsed seconds, plus cached/computed chunk counts)
-and `execution` (actual ASR runtime/device and supporting CPU stages). NPU
-execution also records compilation time, inference time/calls, frame buckets,
-and OpenVINO version. NPU adapter counters cover the loaded model instance;
-in folder runs they accumulate across files. Cached-only runs may have no
-execution record. They are not new device benchmarks.
+每个视频生成同名 `.srt`、`.asr.json`、`.manifest.json`；除非指定
+`-SkipMusic`，还会生成 `.music.json`。提取的 M4A 仅为临时文件，默认存放于
+`D:\Downloads\Transfer\m4a` 的独立子目录，任务退出时自动清理；中间识别文件和断点
+保存在输出目录的 `.video-srt` 中。清单是完成记录；部分文件或检查点不代表任务成功。
 
-### Accelerator behavior and benchmarking
+相同命令可复用匹配的完成结果和识别分块；M4A 会重新提取。输入、模型或设置变更会使旧结果失效。
+递归处理保留相对目录；同名文件冲突会报错，不会静默覆盖。
+`-Force` 也不会覆盖无关文件、手工编辑的字幕或强制重算完全相同的结果。
+
+清单中的 `performance` 是本次运行的阶段耗时和缓存统计；
+`execution` 记录实际 ASR 设备及 CPU 阶段。只命中缓存时可能没有新的执行记录，
+不能当作性能基准。NPU 计数器按模型实例累计，目录任务中会跨文件累加。
+
+## 加速与计时
 
 ```powershell
 pwsh -NoProfile -File .\scripts\Invoke-VideoSrt.ps1 `
@@ -145,141 +113,49 @@ pwsh -NoProfile -File .\scripts\Invoke-VideoSrt.ps1 `
   -OutputDirectory 'D:\Benchmarks\npu-cold' -InstallMissing
 ```
 
-Only the SenseVoice neural network executes on the selected accelerator. Filterbanks, LFR/CMVN,
-greedy CTC decoding, Silero VAD, Zipformer music detection and FFmpeg stay on CPU.
-`-Threads` still controls the supporting sherpa CPU models, not NPU cores.
-OpenVINO compilation targets the exact NPU or Intel GPU ID and checks
-`EXECUTION_DEVICES`; no AUTO/HETERO or device substitution is allowed. Intel GPU
-uses an FP32 inference hint because the tested default FP16 path returned
-non-finite logits. Each inference is still checked for finite output.
+只有 SenseVoice 神经网络运行在所选加速器；滤波、CTC 解码、VAD、Zipformer 和
+FFmpeg 仍用 CPU。OpenVINO 会校验目标设备，不允许静默换设备或 CPU 回退。
+AMD 通过 DXGI 序号选择适配器，并校验厂商 ID `0x1002`；`-GpuDeviceId` 可明确指定。
+DirectML 每个模型节点都须由 `DmlExecutionProvider` 执行。
 
-AMD GPU uses DirectML with native `IDXGIFactory1::EnumAdapters1` order. Setup
-matches PCI vendor `0x1002`, records the exact index/name/LUID, and accepts
-`-GpuDeviceId` for an explicit override that is also vendor-checked. Do not use
-`dxdiag` display order as a DirectML index; it can differ. DirectML uses static ONNX derivatives under the runtime
-cache; the original model is not modified. A profiled warm-up must show every
-model node assigned to `DmlExecutionProvider`; any CPU-assigned node is an error.
+NPU 使用固定帧数的静态模型桶和真实长度掩码，超长输入报错，不截断语音，也不修改原模型。
+CPU 与 NPU 的计算差异可能导致识别结果不同。首次编译可能需数分钟，缓存位于
+`<RuntimeDir>\openvino-cache`。Intel GPU 使用 FP32 推理提示。
 
-The dynamic export cannot be passed straight to this NPU compiler. The adapter
-uses batch-one static buckets of 128 and 432 feature frames, zero-padding after
-normalization while retaining each utterance's real length in its attention
-mask and CTC output. Only the mask's Range bound changes to the padded width;
-real lengths are **not** frozen. Oversized utterances fail instead of truncating.
-The existing pipeline's at-most-25-second regions fit these buckets. The
-original ONNX model file is never modified. NPU arithmetic and changed batching
-can change recognition; do not describe it as bit-identical to CPU.
+基准需保持模型、语言、音轨、线程及音乐设置相同；冷启动与热缓存分开记录，
+热测试使用新的输出目录。缓存命中不算推理；完成结果复用和 `-Force` 都不是基准。
+RTF 为墙钟秒数／媒体秒数。编译、安装、预处理和 CPU 阶段不得算作 NPU 推理；
+墙钟时间也不能证明功耗下降。驱动问题需用户手动处理，本技能不安装驱动。
 
-Derived/compiled models are cached under `<RuntimeDir>\openvino-cache`. First
-compilation can take minutes. The adapter selects Intel's reduced compiler
-optimization mode (`optimization-level=0`), because the long attention bucket's
-default optimization can be disproportionately expensive on Meteor Lake.
-This setting is recorded in execution metadata. Compare a cold run and a second invocation using
-the model cache but a **fresh output directory**. Do not use completion reuse or
-`-Force` as a benchmark: matching results are reused even with `-Force`.
-Keep model, language, audio track, threads and music settings identical. RTF is
-wall seconds / media seconds; throughput is its inverse. Compilation, setup,
-preprocessing and CPU supporting models must not be mislabeled NPU inference.
-Wall-clock measurements alone do not demonstrate reduced power consumption.
+## 时间轴与精度
 
-Older drivers may reject a model or abort inside the native compiler. Update
-the driver manually if appropriate; this skill does not install drivers.
-A failed process must not be reported as successful NPU inference.
+M4A 是提取音频；SRT 时间对应视频播放时间，不是拼接后的语音时间。
+容器时间戳和音轨延迟可能影响同步；异常时检查清单中的时间映射。
+ASR 可能误识人名、口音、歌词、重叠语音或噪声；长句拆分时间是估算值。
+VAD 可能漏掉短句或特殊表达。音乐／语音分数只是粗略证据，不是精确剪切点。
+静音可能产生空 SRT，应检查 `no_speech` 状态。
 
-M4A is an extracted audio artifact; SRT uses **video playback time**, not
-concatenated speech time. Track delay and container timestamp origins matter.
-Inspect the recorded timing mapping if synchronization looks wrong.
-Extraction offsets are passed to FFmpeg as fixed-point decimals because its
-duration parser does not accept scientific notation for near-zero AAC priming residuals.
+剪切建议报告规则和剧集专属策略见[技能说明](../SKILL.md#剪切建议报告)。
 
-## Human-readable cut reports
-
-When a user requests cut recommendations or a "剪切依据与截图" report, deliver
-a UTF-8 HTML file such as `cut-report.html`, not Markdown alone. This is a
-cut-review deliverable; `transcribe.py` does not automatically generate semantic
-cut recommendations. Updating the report format does not require rerunning ASR
-or changing the original media, full SRT, or encoding queue.
-
-Follow the [report policy](../SKILL.md#剪切建议报告格式与时间表示):
-include per-series reasoning, parameter tables, navigation, and actual embedded
-screenshots/contact sheets with captions and an enlargement option. Prefer
-self-contained images and local styling so the report works offline without
-CDNs or external services. Explicitly flag missing images.
-
-Show every referenced cut time or duration in **both decimal seconds and
-`hh:mm:ss.sss`**, including narrative evidence, screenshot captions, interval
-endpoints, total durations, and multi-stage command parameters:
-`99.400 s (00:01:39.400)`. Generate both representations from the same numeric
-value, round the display to milliseconds with correct carry, and retain the
-original precision for calculations. Hours must not wrap at 24. Preserve
-confirmed parameters when converting an existing report.
-
-Label original-video versus intermediate-file timelines, points versus
-durations, retained versus removed intervals, and stage dependencies.
-For `-revert`, `lastsecs` is a **retained tail duration**, not a normal tail cut;
-also display the actual removed interval in both formats. Verify conversions,
-image loading and offline browser readability before delivery. Link the HTML
-in the final response and use both formats for any cut times shown there.
-
-## Accuracy and scope
-
-- Timestamped ASR is not manual transcription or forced alignment. Names,
-  accents, chants, overlapping voices, song lyrics and noisy speech can be wrong.
-  Long ASR segments are divided into readable cues with estimated time splits;
-  original token timestamps remain available in the JSON evidence.
-- Voice activity detection can miss short or stylized speech. Default acoustic
-  gap recovery helps but cannot prove that all words were captured.
-- Music/speech probabilities can both be high. Five-second music windows are
-  coarse evidence, not exact edit points. Do not remove every music-tagged span.
-- Ads and previews are transcribed like other speech; this skill deliberately
-  does not call an LLM for semantic classification or edit the program.
-- When cut recommendations are requested, follow the
-  [general opening policy](../SKILL.md#剪切建议通用片头起点): retain an ad-free
-  title or episode-number card before the story. Skip cards containing ads, or
-  cards that would retain an intervening ad in a single continuous cut. Preserve
-  any story/cold open before a card; ordinary channel logos alone are not ads.
-- If the user separately requests cut recommendations for 遮天 or 吞噬星空,
-  follow the [series-specific policy](../SKILL.md#剪切建议遮天吞噬星空):
-  retain ending trivia, Q&A and educational/setting supplements, but exclude
-  advertising and promotional calls to action. This is a recommendation policy,
-  not filtering performed by the transcription scripts; full SRT evidence is preserved.
-- For 兰香如故 opening-cut recommendations, apply the
-  [episode-card policy](../SKILL.md#剪切建议兰香如故): subtract five seconds once
-  from the originally calculated story start as an ad-free card candidate,
-  clamped to zero (`02:08` becomes `02:03`). The general ad-exclusion policy
-  takes precedence; discard an ad-bearing card rather than forcing this offset.
-  Show the original and final values; do not change the ending cut.
-- First test a short representative video before a large batch. Processing speed
-  depends on hardware and content, so do not promise a fixed completion time.
-- Silence can legitimately yield zero cues; inspect the explicit no-speech status
-  rather than treating an empty SRT as verified speech recognition.
-
-## Validation and troubleshooting
+## 验证与排错
 
 ```powershell
 python -m unittest discover -s .\tests -p 'test_*.py' -v
 ```
 
-- **Missing runtime/model:** run setup with `-InstallMissing`, or import a verified
-  cache. A broken native import is an error, not an excuse to write empty subtitles.
-- **Unsupported M4A codec:** use `-AllowAacEncode` only if lossy conversion is
-  acceptable; otherwise stop and preserve the input.
-- **No audio/invalid track:** inspect `ffprobe -v error -show_streams 'video.mkv'`
-  and choose a valid zero-based audio index.
-- **Output conflict:** choose a fresh output directory. Do not delete existing
-  subtitles automatically or use `-Force` to erase unrelated files.
-- **Interrupted run:** confirm the old process has ended before rerunning. Read
-  lock/error guidance; never terminate processes by executable name.
-- **Long batch:** use a persistent process, inspect progress/logs and wait for
-  actual completion. No repeated agent turns are needed to perform inference.
+| 问题 | 处理 |
+|---|---|
+| 缺少环境或模型 | 获准后使用 `-InstallMissing`；也可导入已校验缓存 |
+| M4A 不支持的音频编码 | 获准有损转换后使用 `-AllowAacEncode`，否则停止 |
+| 音轨无效 | 用 `ffprobe -v error -show_streams 'D:\Videos\movie.mkv'` 检查并选择有效序号 |
+| 输出冲突 | 改用新目录，不自动删除现有字幕 |
+| 输出锁被占用 | 等待原任务结束，或停止明确指定的任务 |
+| SRT 为空 | 查看清单状态及音频，可能是静音或漏识 |
+| CPU 占用过高 | 降低 `-Threads`；耗时取决于设备和内容 |
+| 时间或文字错误 | 对照视频检查 ASR JSON 和 SRT |
 
-## Upstream references
-
-- [SenseVoice Python example](https://github.com/k2-fsa/sherpa-onnx/blob/master/python-api-examples/offline-sense-voice-ctc-decode-files.py)
-- [Silero VAD example](https://github.com/k2-fsa/sherpa-onnx/blob/master/python-api-examples/vad-remove-non-speech-segments-from-file.py)
-- [Audio tagging example](https://github.com/k2-fsa/sherpa-onnx/blob/master/python-api-examples/audio-tagging-from-a-file.py)
-- [FFmpeg documentation](https://ffmpeg.org/ffmpeg.html)
-- [SenseVoice checkpoint scope](https://github.com/FunAudioLLM/SenseVoice#introduction)
-- [Whisper language table](https://github.com/openai/whisper/blob/main/whisper/tokenizer.py)
-
-Unlike the upstream VAD demonstration that concatenates detected speech, this
-workflow must preserve original gaps for correct video subtitle timestamps.
+脚本不会删除广告／预告、剪辑视频或音频，也不会翻译。模型与编码器上游资料见
+[SenseVoice](https://github.com/FunAudioLLM/SenseVoice)、
+[Whisper](https://github.com/openai/whisper)、
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 和
+[FFmpeg](https://ffmpeg.org/ffmpeg.html)。
