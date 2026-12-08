@@ -13,7 +13,7 @@ param(
     [switch]$SkipMusic,
     [ValidateSet('auto', 'sensevoice', 'whisper')]
     [string]$Backend = 'auto',
-    [ValidateSet('cpu', 'npu', 'intel-gpu', 'amd-gpu')]
+    [ValidateSet('cpu', 'npu', 'intel-gpu', 'amd-gpu', 'nvidia-gpu')]
     [string]$Device = 'cpu',
     [ValidateRange(-1, 16)]
     [int]$GpuDeviceId = -1,
@@ -251,7 +251,7 @@ if ($Device -ne 'cpu') {
     & $venvPython $helper --check-accelerator-runtime --device $Device | Out-Host
     if ($LASTEXITCODE -ne 0) {
         if (-not $InstallMissing) { throw 'Accelerator dependencies are missing or incompatible. Rerun with -InstallMissing.' }
-        if ($Device -eq 'amd-gpu') {
+        if ($Device -in @('amd-gpu', 'nvidia-gpu')) {
             & $venvPython -m pip uninstall -y onnxruntime | Out-Host
         }
         $requirements = @((Join-Path $PSScriptRoot 'requirements-accelerator-base.txt'))
@@ -276,19 +276,21 @@ if ($Device -in @('npu', 'intel-gpu')) {
     if ($LASTEXITCODE -ne 0) { throw "$Device is unavailable. Check its driver or explicitly select -Device cpu. No CPU fallback was used." }
     $acceleratorId = [int]$detected.id
     $acceleratorName = [string]$detected.name
-} elseif ($Device -eq 'amd-gpu') {
+} elseif ($Device -in @('amd-gpu', 'nvidia-gpu')) {
+    $vendorId = if ($Device -eq 'amd-gpu') { 0x1002 } else { 0x10DE }
+    $vendorName = if ($Device -eq 'amd-gpu') { 'AMD' } else { 'NVIDIA' }
     $adapters = Get-DxgiAdapters
     if ($GpuDeviceId -ge 0) {
         $matches = @($adapters | Where-Object Index -eq $GpuDeviceId)
         if ($matches.Count -ne 1) { throw "DirectML adapter $GpuDeviceId does not exist." }
         $selected = $matches[0]
-        if ($selected.VendorId -ne 0x1002) {
-            throw "DirectML adapter $GpuDeviceId is not AMD: $($selected.Name)"
+        if ($selected.VendorId -ne $vendorId) {
+            throw "DirectML adapter $GpuDeviceId is not $vendorName`: $($selected.Name)"
         }
     } else {
-        $matches = @($adapters | Where-Object VendorId -eq 0x1002)
+        $matches = @($adapters | Where-Object VendorId -eq $vendorId)
         if ($matches.Count -ne 1) {
-            throw "Expected one AMD DXGI adapter, found $($matches.Count). Use -GpuDeviceId."
+            throw "Expected one $vendorName DXGI adapter, found $($matches.Count). Use -GpuDeviceId."
         }
         $selected = $matches[0]
     }

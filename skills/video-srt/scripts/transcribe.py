@@ -40,7 +40,7 @@ TAG_DIRECTORY = "sherpa-onnx-zipformer-small-audio-tagging-2024-04-15"
 POLICY = {
     "revision": 1, "sample_rate": RATE, "context_seconds": 3,
     "vad_threshold": 0.45, "min_silence": 0.35, "min_speech": 0.2,
-    "max_speech": 15, "batch_size": 4, "tag_window_seconds": 5,
+    "max_speech": 15, "batch_size": 3, "tag_window_seconds": 5,
     "gap_min_seconds": 0.8, "gap_speech_threshold": 0.65,
     "gap_singing_threshold": 0.5, "music_threshold": 0.35,
     "speech_threshold": 0.35, "singing_threshold": 0.25,
@@ -369,7 +369,7 @@ def runtime_signature(args):
         packages += ["onnx", "kaldi-native-fbank"]
     if args.device in ("npu", "intel-gpu"):
         packages += ["openvino"]
-    if args.device == "amd-gpu":
+    if args.device in ("amd-gpu", "nvidia-gpu"):
         packages += ["onnxruntime-directml"]
     for package in packages:
         try:
@@ -479,8 +479,9 @@ class LocalModels:
     def recognize(self, audio, regions, source, progress):
         ordered = sorted(regions, key=lambda span: span[1] - span[0])
         rows = []
-        for index in range(0, len(ordered), POLICY["batch_size"]):
-            batch = ordered[index:index + POLICY["batch_size"]]
+        batch_size = getattr(self.recognizer, "batch_size", POLICY["batch_size"])
+        for index in range(0, len(ordered), batch_size):
+            batch = ordered[index:index + batch_size]
             streams = []
             for left, right in batch:
                 stream = self.recognizer.create_stream()

@@ -14,7 +14,7 @@ FFprobe。ASR 默认运行于 CPU，不需要 CUDA、PyTorch 或独立 GPU。
 默认字幕输出为 `D:\ai\.runtime\output`，M4A 临时目录为
 `D:\Downloads\Transfer\m4a`。
 
-SenseVoice 可选 Intel NPU／GPU（OpenVINO）或 AMD GPU（DirectML）。
+SenseVoice 可选 Intel NPU／GPU（OpenVINO）或 AMD／NVIDIA GPU（DirectML）。
 只有用户授权并指定加速器时才安装对应依赖。Whisper 不支持此加速适配器。
 
 ## 安装和检查
@@ -71,11 +71,11 @@ Whisper 通常较慢，不提供 SenseVoice 情绪／事件标签；当前导出
 | `-OutputDirectory` | `<RuntimeDir>\output` | 输出目录，与原视频分开 |
 | `-Language` | `auto` | `auto`、`zh`、`en`、`ja`、`ko`、`yue`、`fr`、`de`、`es`、`pt`、`it` |
 | `-Backend` | `auto` | `auto`、`sensevoice` 或 `whisper` |
-| `-Device` | `cpu` | `cpu`、`npu`、`intel-gpu`、`amd-gpu`；加速器仅适用于 SenseVoice |
+| `-Device` | `cpu` | `cpu`、`npu`、`intel-gpu`、`amd-gpu`、`nvidia-gpu`；加速器仅适用于 SenseVoice |
 | `-GpuDeviceId` | `-1` | 自动选择匹配显卡，或指定 OpenVINO／DirectML 序号 |
 | `-AudioStream` | `0` | 从 0 开始的音轨序号，范围 0–100 |
 | `-Threads` | `4` | CPU 推理线程数，范围 1–32 |
-| `-ChunkSeconds` | `300` | 分块时长，范围 30–1800 秒 |
+| `-ChunkSeconds` | 自动 | CPU 为 1800，AMD／NVIDIA DirectML 为 900，OpenVINO 为 300；可显式指定 30–1800 秒 |
 | `-Recurse` | 关闭 | 递归处理子目录 |
 | `-InstallMissing` | 关闭 | 允许安装缺少的依赖和下载模型 |
 | `-UpdateModels` | 关闭 | 更新选中的模型文件，不更新 Python 包 |
@@ -115,8 +115,14 @@ pwsh -NoProfile -File .\scripts\Invoke-VideoSrt.ps1 `
 
 只有 SenseVoice 神经网络运行在所选加速器；滤波、CTC 解码、VAD、Zipformer 和
 FFmpeg 仍用 CPU。OpenVINO 会校验目标设备，不允许静默换设备或 CPU 回退。
-AMD 通过 DXGI 序号选择适配器，并校验厂商 ID `0x1002`；`-GpuDeviceId` 可明确指定。
+AMD／NVIDIA 通过 DXGI 序号选择适配器，并分别校验厂商 ID `0x1002`／`0x10DE`；
+`-GpuDeviceId` 可明确指定。
 DirectML 每个模型节点都须由 `DmlExecutionProvider` 执行。
+DirectML 当前使用固定 `batch=1`；在已验证的 GTX 1060 3GB 上，更大的批量会降低吞吐。
+CPU SenseVoice 当前使用固定 `batch=3`；在已验证的 Xeon W-2235 上，
+`-ChunkSeconds 1800 -Threads 4` 吞吐最高。较大分块会降低中断恢复粒度。
+这些值已作为本机 `Invoke-VideoSrt.ps1` 的 CPU 快速模式默认配置；
+目录批量应使用一次入口调用，从而跨文件复用模型加载。
 
 NPU 使用固定帧数的静态模型桶和真实长度掩码，超长输入报错，不截断语音，也不修改原模型。
 CPU 与 NPU 的计算差异可能导致识别结果不同。首次编译可能需数分钟，缓存位于

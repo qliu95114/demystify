@@ -1,4 +1,5 @@
 import importlib.util
+import math
 from pathlib import Path
 import sys
 import unittest
@@ -16,7 +17,7 @@ import setup_models
 
 class AcceleratorTests(unittest.TestCase):
     def test_only_sensevoice_supports_accelerators(self):
-        for device in ("npu", "intel-gpu", "amd-gpu"):
+        for device in ("npu", "intel-gpu", "amd-gpu", "nvidia-gpu"):
             asr_backends.validate_device(device, "sensevoice")
         asr_backends.validate_device("cpu", "whisper")
         with self.assertRaisesRegex(ValueError, "SenseVoice only"):
@@ -28,7 +29,7 @@ class AcceleratorTests(unittest.TestCase):
         base = ["--input", "a.mkv", "--output-dir", "out", "--model-dir", "models",
                 "--ffmpeg", "ffmpeg", "--ffprobe", "ffprobe"]
         self.assertEqual(transcribe.parse_args(base).device, "cpu")
-        for device in ("npu", "intel-gpu", "amd-gpu"):
+        for device in ("npu", "intel-gpu", "amd-gpu", "nvidia-gpu"):
             self.assertEqual(transcribe.parse_args(base + ["--device", device]).device, device)
             with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
                 transcribe.parse_args(base + ["--device", device, "--language", "fr"])
@@ -98,10 +99,10 @@ class AcceleratorTests(unittest.TestCase):
                                       "onnx": "1.23.1", "kaldi-native-fbank": "1.22.3",
                                       "onnxruntime-directml": "1.24.4",
                                   }[package]), mock.patch("builtins.print"):
-            self.assertFalse(setup_models.check_accelerator_runtime("amd-gpu"))
+            self.assertFalse(setup_models.check_accelerator_runtime("nvidia-gpu"))
 
     def test_accelerator_factory_never_constructs_cpu_recognizer(self):
-        for device in ("npu", "intel-gpu", "amd-gpu"):
+        for device in ("npu", "intel-gpu", "amd-gpu", "nvidia-gpu"):
             args = transcribe.parse_args([
                 "--input", "a.mkv", "--output-dir", "out", "--model-dir", "models",
                 "--ffmpeg", "ffmpeg", "--ffprobe", "ffprobe", "--device", device,
@@ -119,6 +120,74 @@ class AcceleratorTests(unittest.TestCase):
         result = accelerator.stack_frames(frames, 7, 6)
         np.testing.assert_array_equal(result, [[0, 0, 0, 0, 1, 2, 3], [3, 4, 5, 6, 7, 8, 9]])
         np.testing.assert_array_equal(accelerator.stack_frames(frames[:1], 7, 6), [[0] * 7])
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy not installed")
+    def test_directml_decode_batches_inference_session_runs(self):
+        import numpy as np
+        for device in ("amd-gpu", "nvidia-gpu"):
+            recognizer = accelerator.AcceleratedSenseVoice.__new__(
+                accelerator.AcceleratedSenseVoice)
+            recognizer.np = np
+            recognizer.device = device
+            recognizer.shift = 6
+            recognizer.blank = 0
+            recognizer.symbols = {0: "<unk>"}
+            recognizer.execution = {
+                "feature_seconds": 0.0, "inference_seconds": 0.0,
+                "inference_calls": 0, "inference_segments": 0,
+            }
+            recognizer.features = mock.Mock(
+                return_value=np.zeros((1, 560), dtype=np.float32))
+            runner = mock.Mock()
+            runner.run.return_value = [
+                np.zeros((accelerator.DIRECTML_BATCH_SIZE, 5, 1), dtype=np.float32)]
+            recognizer.runners = {128: runner}
+            streams = [
+                mock.Mock(samples=np.zeros(160, dtype=np.float32))
+                for _ in range(2)
+            ]
+
+            with mock.patch.object(
+                    accelerator, "decode_ctc", return_value=mock.sentinel.result):
+                recognizer.decode_streams(streams)
+
+            expected_calls = math.ceil(len(streams) / accelerator.DIRECTML_BATCH_SIZE)
+            self.assertEqual(runner.run.call_count, expected_calls)
+            runner.assert_not_called()
+            self.assertEqual(recognizer.execution["inference_calls"], expected_calls)
+            self.assertEqual(recognizer.execution["inference_segments"], 2)
+            for call in runner.run.call_args_list:
+                feed = call.args[1]
+                self.assertEqual(
+                    feed["x"].shape, (accelerator.DIRECTML_BATCH_SIZE, 128, 560))
+                np.testing.assert_array_equal(
+                    feed["x_length"], [1] * accelerator.DIRECTML_BATCH_SIZE)
+            for stream in streams:
+                self.assertIs(stream.result, mock.sentinel.result)
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "numpy not installed")
+    def test_recognize_uses_accelerator_batch_size(self):
+        import numpy as np
+        models = transcribe.LocalModels.__new__(transcribe.LocalModels)
+        models.backend = "sensevoice"
+        models.recognizer = mock.Mock(batch_size=accelerator.DIRECTML_BATCH_SIZE)
+        streams = []
+        for _ in range(accelerator.DIRECTML_BATCH_SIZE):
+            stream = mock.Mock()
+            stream.result = mock.Mock(
+                text="text", lang="<|zh|>", emotion="<|NEUTRAL|>",
+                event="<|Speech|>", tokens=[], timestamps=[])
+            streams.append(stream)
+        models.recognizer.create_stream.side_effect = streams
+        regions = [(index * 160, (index + 1) * 160)
+                   for index in range(accelerator.DIRECTML_BATCH_SIZE)]
+
+        rows = models.recognize(
+            np.zeros(160 * accelerator.DIRECTML_BATCH_SIZE, dtype=np.float32),
+            regions, "vad", mock.Mock())
+
+        self.assertEqual(len(rows), accelerator.DIRECTML_BATCH_SIZE)
+        models.recognizer.decode_streams.assert_called_once_with(streams)
 
 
 @unittest.skipUnless(importlib.util.find_spec("openvino"), "optional OpenVINO not installed")

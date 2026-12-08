@@ -23,6 +23,8 @@ pwsh -NoProfile -File 'D:\source_git\demystify\skills\model-prepare\scripts\Setu
 - Qwen 更新使用官方仓库的 `main` 版本；先暂存并检查模型和 tokenizer，再替换旧文件。
 
 SenseVoice 支持中、英、日、韩和粤语；Whisper small 支持多语言 CPU 识别。
+SenseVoice 可通过 `-Device nvidia-gpu` 使用 NVIDIA DirectML，并严格校验实际
+适配器和执行提供程序，不允许静默回退 CPU。
 可用 `-Backend` 和 `-Language` 选择识别后端及语言。`-RuntimeDir` 可更改目录，
 `-ModelSourceDir` 可导入已校验的 ASR 模型，`-SkipMusic` 可跳过音乐检测器。
 `-UpdateModels` 不能与 `-ModelSourceDir` 同用。

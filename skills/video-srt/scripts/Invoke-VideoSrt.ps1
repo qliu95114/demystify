@@ -8,7 +8,7 @@ param(
     [string]$Language = 'auto',
     [ValidateSet('auto', 'sensevoice', 'whisper')]
     [string]$Backend = 'auto',
-    [ValidateSet('cpu', 'npu', 'intel-gpu', 'amd-gpu')]
+    [ValidateSet('cpu', 'npu', 'intel-gpu', 'amd-gpu', 'nvidia-gpu')]
     [string]$Device = 'cpu',
     [ValidateRange(-1, 16)]
     [int]$GpuDeviceId = -1,
@@ -16,8 +16,8 @@ param(
     [int]$Threads = 4,
     [ValidateRange(0, 100)]
     [int]$AudioStream = 0,
-    [ValidateRange(30, 1800)]
-    [int]$ChunkSeconds = 300,
+    [ValidateRange(0, 1800)]
+    [int]$ChunkSeconds = 0,
     [switch]$Recurse,
     [switch]$InstallMissing,
     [switch]$UpdateModels,
@@ -38,6 +38,15 @@ Set-StrictMode -Version Latest
 $Language = $Language.ToLowerInvariant()
 $Backend = $Backend.ToLowerInvariant()
 $Device = $Device.ToLowerInvariant()
+if ($ChunkSeconds -eq 0) {
+    $ChunkSeconds = if ($Device -eq 'cpu') {
+        1800
+    } elseif ($Device -in @('amd-gpu', 'nvidia-gpu')) {
+        900
+    } else {
+        300
+    }
+}
 if (-not $RuntimeDir) {
     $RuntimeDir = 'D:\ai\.runtime'
 }

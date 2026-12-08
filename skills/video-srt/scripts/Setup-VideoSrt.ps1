@@ -9,7 +9,7 @@ param(
     [switch]$SkipMusic,
     [ValidateSet('auto', 'sensevoice', 'whisper')]
     [string]$Backend = 'auto',
-    [ValidateSet('cpu', 'npu', 'intel-gpu', 'amd-gpu')]
+    [ValidateSet('cpu', 'npu', 'intel-gpu', 'amd-gpu', 'nvidia-gpu')]
     [string]$Device = 'cpu',
     [ValidateRange(-1, 16)]
     [int]$GpuDeviceId = -1,

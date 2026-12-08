@@ -62,7 +62,7 @@ def check_accelerator_runtime(device):
     required = {"onnx": "1.23.1", "kaldi-native-fbank": "1.22.3"}
     if device in ("npu", "intel-gpu"):
         required["openvino"] = "2026.4.1"
-    if device == "amd-gpu":
+    if device in ("amd-gpu", "nvidia-gpu"):
         required["onnxruntime-directml"] = "1.24.4"
     for package, version in required.items():
         try:

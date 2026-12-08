@@ -15,10 +15,14 @@ description: 使用本地 SenseVoice 或多语言 Whisper 为视频生成同名 
 2. 运行 `scripts\Invoke-VideoSrt.ps1`。PowerShell 7 推荐，也支持 5.1。
    只有用户授权安装／下载时才加 `-InstallMissing`。准备流程委托给
    `model-prepare`，缺少模型时不会未经授权下载。
-3. 默认使用 CPU。SenseVoice 支持中、英、日、韩、粤语；法、德、西、葡、意语
-   自动选择 Whisper small。`-Language auto` 默认仍走 SenseVoice；
-   需要广泛语言识别时指定 `-Backend whisper -Language auto`。
-4. SenseVoice 可选 `-Device npu`、`intel-gpu` 或 `amd-gpu`。加速器不可用时会报错，
+3. 本机默认使用已验证的 CPU 快速模式：`-Device cpu -Threads 4`，
+   CPU SenseVoice 内部 `batch=3`，自动使用 1800 秒分块。批量输入应在一次
+   `Invoke-VideoSrt.ps1` 调用中处理，以复用同一个模型实例；不要逐文件重启入口。
+   SenseVoice 支持中、英、日、韩、粤语；法、德、西、葡、意语自动选择
+   Whisper small。`-Language auto` 默认仍走 SenseVoice；需要广泛语言识别时
+   指定 `-Backend whisper -Language auto`。
+4. SenseVoice 可选 `-Device npu`、`intel-gpu`、`amd-gpu` 或 `nvidia-gpu`。
+   NVIDIA 和 AMD 使用 DirectML。加速器不可用时会报错，
    不静默回退 CPU；Whisper 不支持这些加速选项。加速不保证更快。
 5. 中断后确认旧进程已结束，再运行相同命令续跑。检查退出码、清单、SRT 和警告；
    空字幕须结合 `no_speech` 判断，不能当作识别成功。

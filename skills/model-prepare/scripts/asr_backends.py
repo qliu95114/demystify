@@ -4,7 +4,7 @@ SENSEVOICE_LANGUAGES = ("zh", "en", "ja", "ko", "yue")
 ADDED_LANGUAGES = ("fr", "de", "es", "pt", "it")
 LANGUAGES = ("auto", *SENSEVOICE_LANGUAGES, *ADDED_LANGUAGES)
 BACKENDS = ("auto", "sensevoice", "whisper")
-DEVICES = ("cpu", "npu", "intel-gpu", "amd-gpu")
+DEVICES = ("cpu", "npu", "intel-gpu", "amd-gpu", "nvidia-gpu")
 WHISPER_DIRECTORY = "sherpa-onnx-whisper-small"
 WHISPER_FILES = ("small-encoder.int8.onnx", "small-decoder.int8.onnx", "small-tokens.txt")
 

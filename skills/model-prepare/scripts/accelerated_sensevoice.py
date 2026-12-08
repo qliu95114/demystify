@@ -7,6 +7,7 @@ import time
 from types import SimpleNamespace
 
 BUCKETS = (128, 432)
+DIRECTML_BATCH_SIZE = 1
 
 
 def select_openvino_device(core, device, requested_index=-1):
@@ -117,7 +118,7 @@ def file_hash(path):
     return result.hexdigest()
 
 
-def static_directml_model(model_path, destination, frames, language, text_norm):
+def static_directml_model(model_path, destination, frames, batch_size, language, text_norm):
     import numpy as np
     import onnx
     from onnx import numpy_helper
@@ -127,8 +128,8 @@ def static_directml_model(model_path, destination, frames, language, text_norm):
     model = onnx.load(str(model_path))
     inputs = {value.name: value for value in model.graph.input}
     for name, shape in {
-        "x": [1, frames, 560], "x_length": [1],
-        "language": [1], "text_norm": [1],
+        "x": [batch_size, frames, 560], "x_length": [batch_size],
+        "language": [batch_size], "text_norm": [batch_size],
     }.items():
         dimensions = inputs[name].type.tensor_type.shape.dim
         del dimensions[:]
@@ -144,7 +145,8 @@ def static_directml_model(model_path, destination, frames, language, text_norm):
         numpy_helper.from_array(np.arange(frames + 4, dtype=np.int64), range_output))
     for name, value in (("language", language), ("text_norm", text_norm)):
         model.graph.initializer.append(
-            numpy_helper.from_array(np.array([value], dtype=np.int32), name))
+            numpy_helper.from_array(
+                np.full(batch_size, value, dtype=np.int32), name))
         model.graph.input.remove(inputs[name])
     onnx.checker.check_model(model)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -170,10 +172,11 @@ def directml_session(model_path, device_id, profile_dir):
         providers=[("DmlExecutionProvider", {"device_id": device_id})],
     )
     shape = session.get_inputs()[0].shape
+    batch_size = int(shape[0])
     frames = int(shape[1])
     session.run(None, {
-        "x": np.zeros((1, frames, 560), dtype=np.float32),
-        "x_length": np.array([1], dtype=np.int32),
+        "x": np.zeros((batch_size, frames, 560), dtype=np.float32),
+        "x_length": np.ones(batch_size, dtype=np.int32),
     })
     profile_path = Path(session.end_profiling())
     try:
@@ -205,6 +208,8 @@ class AcceleratedSenseVoice:
         import onnx
         self.np, self.knf = np, knf
         self.device = device
+        self.batch_size = DIRECTML_BATCH_SIZE if device in (
+            "amd-gpu", "nvidia-gpu") else 4
         metadata = {p.key: p.value for p in onnx.load(str(model_path)).metadata_props}
         if metadata.get("model_type") != "sense_voice_ctc" or metadata.get("version") != "2":
             raise ValueError("Accelerator adapter requires the pinned SenseVoiceSmall v2 export")
@@ -232,12 +237,13 @@ class AcceleratedSenseVoice:
             "static_frame_buckets": list(BUCKETS),
             "compilation_seconds": 0.0, "inference_seconds": 0.0,
             "feature_seconds": 0.0, "inference_calls": 0,
+            "inference_segments": 0,
         }
         self.runners = {}
         if device in ("npu", "intel-gpu"):
             self._initialize_openvino(
                 model_path, cache_dir, device, gpu_device_id, accelerator_name)
-        elif device == "amd-gpu":
+        elif device in ("amd-gpu", "nvidia-gpu"):
             self._initialize_directml(
                 model_path, cache_dir, gpu_device_id, accelerator_name)
         else:
@@ -274,7 +280,7 @@ class AcceleratedSenseVoice:
                              gpu_device_id, accelerator_name):
         import importlib.metadata
         if gpu_device_id < 0:
-            raise RuntimeError("AMD DirectML requires an auto-detected or explicit -GpuDeviceId")
+            raise RuntimeError("DirectML requires an auto-detected or explicit -GpuDeviceId")
         model_key = file_hash(model_path)[:16]
         self.execution.update(
             asr_runtime="directml", device_name=accelerator_name or "DirectML adapter",
@@ -282,14 +288,16 @@ class AcceleratedSenseVoice:
             onnxruntime_directml_version=importlib.metadata.version("onnxruntime-directml"),
             execution_devices=["DmlExecutionProvider"],
             profiled_node_providers=["DmlExecutionProvider"],
+            inference_batch_size=DIRECTML_BATCH_SIZE,
         )
         for frames in BUCKETS:
-            print(f"Preparing SenseVoice AMD DirectML bucket {frames} frames...", flush=True)
+            print(f"Preparing SenseVoice {self.device} DirectML bucket {frames} frames...", flush=True)
             started = time.perf_counter()
             static_path = static_directml_model(
                 model_path, cache_dir / (
-                    f"sensevoice-{model_key}-lang{self.language}-itn{self.text_norm}-{frames}.onnx"),
-                frames, self.language, self.text_norm)
+                    f"sensevoice-{model_key}-lang{self.language}-itn{self.text_norm}-"
+                    f"batch{DIRECTML_BATCH_SIZE}-{frames}.onnx"),
+                frames, DIRECTML_BATCH_SIZE, self.language, self.text_norm)
             self.runners[frames] = directml_session(
                 static_path, gpu_device_id, cache_dir)
             self.execution["compilation_seconds"] += time.perf_counter() - started
@@ -317,21 +325,51 @@ class AcceleratedSenseVoice:
 
     def decode_streams(self, streams):
         np = self.np
+        prepared = []
         for stream in streams:
             started = time.perf_counter()
             features = self.features(stream.samples)
             self.execution["feature_seconds"] += time.perf_counter() - started
             length = len(features)
             bucket = select_bucket(length)
+            prepared.append((stream, features, length, bucket))
+        if self.device in ("amd-gpu", "nvidia-gpu"):
+            for bucket in BUCKETS:
+                matching = [item for item in prepared if item[3] == bucket]
+                for start in range(0, len(matching), DIRECTML_BATCH_SIZE):
+                    batch = matching[start:start + DIRECTML_BATCH_SIZE]
+                    padded = np.zeros(
+                        (DIRECTML_BATCH_SIZE, bucket, 560), dtype=np.float32)
+                    lengths = np.ones(DIRECTML_BATCH_SIZE, dtype=np.int32)
+                    for index, (_, features, length, _) in enumerate(batch):
+                        padded[index, :length] = features
+                        lengths[index] = length
+                    started = time.perf_counter()
+                    logits = self.runners[bucket].run(
+                        None, {"x": padded, "x_length": lengths})[0]
+                    self.execution["inference_seconds"] += time.perf_counter() - started
+                    self.execution["inference_calls"] += 1
+                    self.execution["inference_segments"] += len(batch)
+                    for index, (stream, _, length, _) in enumerate(batch):
+                        output = logits[index, :length + 4]
+                        if not np.isfinite(output).all():
+                            raise RuntimeError(
+                                f"{self.device} returned non-finite logits; "
+                                "no transcript published")
+                        stream.result = decode_ctc(
+                            output.argmax(axis=-1), self.symbols,
+                            self.shift * 0.01, self.blank)
+            return
+        for stream, features, length, bucket in prepared:
             padded = np.zeros((1, bucket, 560), dtype=np.float32)
             padded[0, :length] = features
             feed = {"x": padded, "x_length": np.array([length], dtype=np.int32)}
             started = time.perf_counter()
             runner = self.runners[bucket]
-            logits = (runner.run(None, feed)[0] if self.device == "amd-gpu"
-                      else runner(feed)[0])
+            logits = runner(feed)[0]
             self.execution["inference_seconds"] += time.perf_counter() - started
             self.execution["inference_calls"] += 1
+            self.execution["inference_segments"] += 1
             logits = logits[0, :length + 4]
             if not np.isfinite(logits).all():
                 raise RuntimeError(
