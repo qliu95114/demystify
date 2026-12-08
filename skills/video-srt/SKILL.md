@@ -15,9 +15,11 @@ description: 使用本地 SenseVoice 或多语言 Whisper 为视频生成同名 
 2. 运行 `scripts\Invoke-VideoSrt.ps1`。PowerShell 7 推荐，也支持 5.1。
    只有用户授权安装／下载时才加 `-InstallMissing`。准备流程委托给
    `model-prepare`，缺少模型时不会未经授权下载。
-3. 本机默认使用已验证的 CPU 快速模式：`-Device cpu -Threads 4`，
-   CPU SenseVoice 内部 `batch=3`，自动使用 1800 秒分块。批量输入应在一次
+3. 当 `$env:COMPUTERNAME -eq 'DESKTOP-T5820'` 时，默认使用已验证的 CPU
+   快速模式：`-Device cpu -Threads 4`，CPU SenseVoice 内部 `batch=3`，
+   自动使用 1800 秒分块，不选择 NVIDIA GPU。批量输入应在一次
    `Invoke-VideoSrt.ps1` 调用中处理，以复用同一个模型实例；不要逐文件重启入口。
+   其他主机保持 CPU `batch=4` 和 300 秒自动分块，除非该主机另有实测配置。
    SenseVoice 支持中、英、日、韩、粤语；法、德、西、葡、意语自动选择
    Whisper small。`-Language auto` 默认仍走 SenseVoice；需要广泛语言识别时
    指定 `-Backend whisper -Language auto`。

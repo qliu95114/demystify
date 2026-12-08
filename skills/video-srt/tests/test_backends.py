@@ -17,6 +17,11 @@ SPEC.loader.exec_module(engine)
 
 
 class BackendTests(unittest.TestCase):
+    def test_cpu_batch_size_is_host_specific(self):
+        self.assertEqual(engine.cpu_batch_size("DESKTOP-T5820"), 3)
+        self.assertEqual(engine.cpu_batch_size("desktop-t5820"), 3)
+        self.assertEqual(engine.cpu_batch_size("OTHER-HOST"), 4)
+
     def args(self, language="auto"):
         return SimpleNamespace(model_dir="models", language=language, threads=2)
 

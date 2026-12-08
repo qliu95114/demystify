@@ -75,7 +75,7 @@ Whisper 通常较慢，不提供 SenseVoice 情绪／事件标签；当前导出
 | `-GpuDeviceId` | `-1` | 自动选择匹配显卡，或指定 OpenVINO／DirectML 序号 |
 | `-AudioStream` | `0` | 从 0 开始的音轨序号，范围 0–100 |
 | `-Threads` | `4` | CPU 推理线程数，范围 1–32 |
-| `-ChunkSeconds` | 自动 | CPU 为 1800，AMD／NVIDIA DirectML 为 900，OpenVINO 为 300；可显式指定 30–1800 秒 |
+| `-ChunkSeconds` | 自动 | `DESKTOP-T5820` 的 CPU 为 1800，其他 CPU 为 300，AMD／NVIDIA DirectML 为 900，OpenVINO 为 300；可显式指定 30–1800 秒 |
 | `-Recurse` | 关闭 | 递归处理子目录 |
 | `-InstallMissing` | 关闭 | 允许安装缺少的依赖和下载模型 |
 | `-UpdateModels` | 关闭 | 更新选中的模型文件，不更新 Python 包 |
@@ -119,9 +119,10 @@ AMD／NVIDIA 通过 DXGI 序号选择适配器，并分别校验厂商 ID `0x100
 `-GpuDeviceId` 可明确指定。
 DirectML 每个模型节点都须由 `DmlExecutionProvider` 执行。
 DirectML 当前使用固定 `batch=1`；在已验证的 GTX 1060 3GB 上，更大的批量会降低吞吐。
-CPU SenseVoice 当前使用固定 `batch=3`；在已验证的 Xeon W-2235 上，
-`-ChunkSeconds 1800 -Threads 4` 吞吐最高。较大分块会降低中断恢复粒度。
-这些值已作为本机 `Invoke-VideoSrt.ps1` 的 CPU 快速模式默认配置；
+当 Windows 主机名为 `DESKTOP-T5820` 时，CPU SenseVoice 使用固定 `batch=3`；
+该主机的 Xeon W-2235 在 `-ChunkSeconds 1800 -Threads 4` 下吞吐最高，
+并应优先使用 CPU 而不是 NVIDIA GPU。其他主机保持 CPU `batch=4` 和
+300 秒自动分块，除非该主机另有实测配置。较大分块会降低中断恢复粒度。
 目录批量应使用一次入口调用，从而跨文件复用模型加载。
 
 NPU 使用固定帧数的静态模型桶和真实长度掩码，超长输入报错，不截断语音，也不修改原模型。

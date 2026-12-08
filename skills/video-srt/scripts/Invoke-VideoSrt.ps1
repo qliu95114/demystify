@@ -38,8 +38,9 @@ Set-StrictMode -Version Latest
 $Language = $Language.ToLowerInvariant()
 $Backend = $Backend.ToLowerInvariant()
 $Device = $Device.ToLowerInvariant()
+$isDesktopT5820 = $env:COMPUTERNAME -ieq 'DESKTOP-T5820'
 if ($ChunkSeconds -eq 0) {
-    $ChunkSeconds = if ($Device -eq 'cpu') {
+    $ChunkSeconds = if ($Device -eq 'cpu' -and $isDesktopT5820) {
         1800
     } elseif ($Device -in @('amd-gpu', 'nvidia-gpu')) {
         900

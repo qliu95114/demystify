@@ -37,10 +37,18 @@ VIDEO_EXTENSIONS = {
 }
 ASR_DIRECTORY = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"
 TAG_DIRECTORY = "sherpa-onnx-zipformer-small-audio-tagging-2024-04-15"
+
+
+def cpu_batch_size(hostname=None):
+    hostname = os.environ.get("COMPUTERNAME", "") if hostname is None else hostname
+    return 3 if hostname.casefold() == "desktop-t5820" else 4
+
+
+CPU_BATCH_SIZE = cpu_batch_size()
 POLICY = {
     "revision": 1, "sample_rate": RATE, "context_seconds": 3,
     "vad_threshold": 0.45, "min_silence": 0.35, "min_speech": 0.2,
-    "max_speech": 15, "batch_size": 3, "tag_window_seconds": 5,
+    "max_speech": 15, "batch_size": CPU_BATCH_SIZE, "tag_window_seconds": 5,
     "gap_min_seconds": 0.8, "gap_speech_threshold": 0.65,
     "gap_singing_threshold": 0.5, "music_threshold": 0.35,
     "speech_threshold": 0.35, "singing_threshold": 0.25,
