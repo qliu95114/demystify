@@ -82,6 +82,18 @@ pwsh -NoProfile -File .\scripts\Invoke-VideoSrt.ps1 `
 
 - 报告交付 UTF-8 HTML，含按集说明、参数表、导航和实际嵌入的截图／联系图。
   页面须离线可读；图片缺失要明确标出。
+- 当主机名为 `DESKTOP-T5820` 时，剪切报告抽帧使用已实测的 NVIDIA NVDEC：
+  `-hwaccel cuda -hwaccel_output_format cuda`，进入普通筛选器前显式
+  `hwdownload,format=nv12`。按剧集分组，最多并行 2 个 worker；每个 worker 内
+  串行处理同一剧集，不并行依赖前一轮判断的粗筛与精筛。使用输入级快速定位，
+  将 `-ss` 放在 `-i` 之前。
+- 本机固定负载中，NVDEC 2-worker 平均 `220.755` 秒，CPU 单 worker 为
+  `356.737` 秒，CPU 最快的 3-worker 为约 `277.771` 秒；NVDEC 在 2-worker
+  已约 99% 饱和。不得提高到 3–5 个 NVDEC worker。NVDEC 不可用时使用
+  CPU 3-worker 和 FFmpeg 自动线程；手动限制每 worker 为 2–3 线程更慢。
+  硬件、驱动或 FFmpeg 版本变化后须重新基准测试。
+- 抽帧保持“约10秒粗筛 → 1–2秒缩小范围 → 0.25秒边界确认”；并发只用于同一轮
+  中彼此独立的剧集。NVDEC 烟雾测试必须生成非空图片；失败不能当作空画面证据。
 - 所有时间同时显示秒数和 `hh:mm:ss.sss`，如 `99.400 秒（00:01:39.400）`。
   区间端点分别换算；按毫秒四舍五入并正确进位，小时不得 24 小时回绕。
   计算保留原始精度，不因显示格式改变参数。

@@ -134,6 +134,33 @@ CPU 与 NPU 的计算差异可能导致识别结果不同。首次编译可能�
 RTF 为墙钟秒数／媒体秒数。编译、安装、预处理和 CPU 阶段不得算作 NPU 推理；
 墙钟时间也不能证明功耗下降。驱动问题需用户手动处理，本技能不安装驱动。
 
+## 剪切报告抽帧性能
+
+以下仅适用于用户要求剪切建议或截图报告时的 FFmpeg 抽帧，不改变 ASR 设备选择。
+
+`DESKTOP-T5820` 使用 NVIDIA NVDEC 解码截图：
+
+```powershell
+ffmpeg -hide_banner -loglevel error `
+  -hwaccel cuda -hwaccel_output_format cuda `
+  -ss 120 -t 60 -i 'D:\Videos\episode.mp4' `
+  -vf 'hwdownload,format=nv12,fps=1/2,scale=480:-2,tile=6x5:padding=4:margin=4' `
+  -frames:v 1 -y 'contact-sheet.png'
+```
+
+- 同一剧集的多个截图请求放在一个 worker 内串行执行；不同剧集最多并行 2 个
+  worker。使用输入级快速定位（`-ss` 在 `-i` 前）。
+- 固定的5个4K源视频、11张联系图负载中，NVDEC 2-worker 平均 `220.755` 秒；
+  CPU单worker为 `356.737` 秒，CPU 3-worker自动线程平均约 `277.771` 秒。
+  NVDEC 2-worker 相比CPU单worker减少约 `38.1%`，相比最快CPU方案减少约
+  `20.5%`。
+- NVDEC解码器在2-worker时平均约99%利用率；3–5 worker没有可重复的吞吐提升，
+  只增加显存和CPU峰值。CPU/NVDEC生成的11张PNG在该基准中SHA-256完全相同。
+- NVDEC烟雾测试失败时记录原因并使用CPU 3-worker、FFmpeg自动线程。不要把失败的
+  硬件解码输出当作空画面。GPU、驱动或FFmpeg版本变化后重新测试。
+- 粗筛、缩小范围和0.25秒边界确认仍有顺序依赖；只并行同一轮中彼此独立的剧集，
+  不能让多个进程写同一输出文件。
+
 ## 时间轴与精度
 
 M4A 是提取音频；SRT 时间对应视频播放时间，不是拼接后的语音时间。
