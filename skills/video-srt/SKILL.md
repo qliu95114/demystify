@@ -82,6 +82,11 @@ pwsh -NoProfile -File .\scripts\Invoke-VideoSrt.ps1 `
 
 - 报告交付 UTF-8 HTML，含按集说明、参数表、导航和实际嵌入的截图／联系图。
   页面须离线可读；图片缺失要明确标出。
+- 剪切结果必须按每集**原视频总时长的实际比例**绘制时间轴，不能只用参数表代替。
+  保留区间统一使用绿色，删除区间统一使用红色，并显示清晰图例。起点、终点及每个
+  保留／删除交界都必须显示 `hh:mm:ss.sss` 时间标记；很短的片中删除区间也不能省略。
+  相邻时间标记可错层排布或提供悬停说明，但不得隐藏。分段或 `-revert` 处理仍以
+  原视频时间轴为主图，中间文件时间轴和步骤参数另行标注，不得改变原视频比例。
 - 当主机名为 `DESKTOP-T5820` 时，剪切报告抽帧使用已实测的 NVIDIA NVDEC：
   `-hwaccel cuda -hwaccel_output_format cuda`，进入普通筛选器前显式
   `hwdownload,format=nv12`。按剧集分组，最多并行 2 个 worker；每个 worker 内
