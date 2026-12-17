@@ -27,7 +27,7 @@ the image for end
 
 
 .EXAMPLE
-.\Video_Header_Trail_detection.ps1 -filename G:\DOWNLOADS\transfer\ffmpeg\video.23.1080p.HD.mp4 -videotemp "E:\TV.Asia" -logfolder E:\TV.Asia
+.\Video_Header_Trail_detection.ps1 -filename E:\DOWNLOADS\transfer\ffmpeg\video.23.1080p.HD.mp4 -videotemp "E:\TV.Asia" -logfolder E:\TV.Asia
 #>
 
 Param (

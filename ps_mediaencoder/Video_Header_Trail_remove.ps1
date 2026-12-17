@@ -57,28 +57,28 @@ Explicit AAC output bitrate in kbps. When omitted, retain the existing source-aw
 Keep a BT.2020 PQ or HLG HDR source in 10-bit HEVC, retaining its color tags instead of the default 8-bit output.
 
 .PARAMETER outputfolder
-The Target folder we will save the cutted file, Default \\192.168.3.17\g$\DOWNLOADS\transfer\ffmpeg
+The Target folder we will save the cutted file, Default \\192.168.3.17\e$\DOWNLOADS\transfer\ffmpeg
 
 .PARAMETER logfolder
-The Log folder we will save the FFMPEG log file, Default \\192.168.3.17\g$\DOWNLOADS\ffmpeg_log\cut
+The Log folder we will save the FFMPEG log file, Default \\192.168.3.17\e$\DOWNLOADS\ffmpeg_log\cut
 
 .PARAMETER bitrate
 set Bitrate value to control output video quality , default is 2000, (=2000Kbps)
 
 .EXAMPLE
-.\Video_Header_Trail_remove.ps1 -filename G:\DOWNLOADS\transfer\ffmpeg\video.23.1080p.HD.mp4 -outputfolder "E:\TV.Asia" -startsecs 105  -lastsecs 145 -logfolder E:\TV.Asia -bitrate 2000
+.\Video_Header_Trail_remove.ps1 -filename E:\DOWNLOADS\transfer\ffmpeg\video.23.1080p.HD.mp4 -outputfolder "E:\TV.Asia" -startsecs 105  -lastsecs 145 -logfolder E:\TV.Asia -bitrate 2000
 
 .EXAMPLE
-.\Video_Header_Trail_remove.ps1 -filename G:\DOWNLOADS\transfer\ffmpeg\video.23.1080p.HD.mp4 -outputfolder "E:\TV.Asia" -startsecs 00:01:45 -lastsecs 00:02:25 -logfolder E:\TV.Asia -bitrate 2000
+.\Video_Header_Trail_remove.ps1 -filename E:\DOWNLOADS\transfer\ffmpeg\video.23.1080p.HD.mp4 -outputfolder "E:\TV.Asia" -startsecs 00:01:45 -lastsecs 00:02:25 -logfolder E:\TV.Asia -bitrate 2000
 
 .EXAMPLE
-.\Video_Header_Trail_remove.ps1 -filename G:\DOWNLOADS\transfer\ffmpeg\video.23.1080p.HD.mp4 -outputfolder "E:\TV.Asia" -startsecs 00:10:00 -lastsecs 00:15:00 -revert -logfolder E:\TV.Asia -bitrate 2000
+.\Video_Header_Trail_remove.ps1 -filename E:\DOWNLOADS\transfer\ffmpeg\video.23.1080p.HD.mp4 -outputfolder "E:\TV.Asia" -startsecs 00:10:00 -lastsecs 00:15:00 -revert -logfolder E:\TV.Asia -bitrate 2000
 #>
 
 Param (
     [Parameter(Mandatory=$true)][string]$filename,
-    [string]$outputfolder="\\192.168.3.17\g$\DOWNLOADS\transfer\ffmpeg",
-    [string]$logfolder="\\192.168.3.17\g$\DOWNLOADS\ffmpeg_log\cut",
+    [string]$outputfolder="\\192.168.3.17\e$\DOWNLOADS\transfer\ffmpeg",
+    [string]$logfolder="\\192.168.3.17\e$\DOWNLOADS\ffmpeg_log\cut",
     [ValidateSet("h264_qsv","h264_nvenc","h264_amf","hevc_qsv","hevc_nvenc","hevc_amf")][string]$gpu="hevc_qsv",
     [int]$crf, #introduct crf if crf is specified, crf will override bitrate 
     #Range	0-51
