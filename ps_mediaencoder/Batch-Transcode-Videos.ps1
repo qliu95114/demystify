@@ -76,7 +76,7 @@ if (!(Test-Path -Path $TempDir)) {
     New-Item -Path $TempDir -ItemType Directory -Force | Out-Null
 }
 
-$LogDir = "G:\DOWNLOADS\ffmpeg_log\cut"
+$LogDir = "E:\DOWNLOADS\ffmpeg_log\cut"
 if (!(Test-Path -Path $LogDir)) {
     New-Item -Path $LogDir -ItemType Directory -Force | Out-Null
 }

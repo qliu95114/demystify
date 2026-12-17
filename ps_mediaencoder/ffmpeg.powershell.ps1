@@ -2,9 +2,9 @@
 
 Param (
     [string]$srcpath=$((Get-Location).path),
-    [string]$destpath="G:\DOWNLOADS\transfer\ffmpeg",
+    [string]$destpath="E:\DOWNLOADS\transfer\ffmpeg",
     [string]$filepattern="*.mp4",
-    [string]$logfolder="G:\DOWNLOADS\ffmpeg_log",
+    [string]$logfolder="E:\DOWNLOADS\ffmpeg_log",
 	[int]$mychoice=9999
 )
 
