@@ -97,6 +97,12 @@ $modelArguments = @(
     '--model', $Model
 )
 if ($InstallMissing) { $modelArguments += '--download' }
-if ($UpdateModels) { $modelArguments += '--update-model' }
+if ($UpdateModels) {
+    if ($Model -eq 'auto') {
+        $modelArguments += '--update-installed-models'
+    } else {
+        $modelArguments += '--update-model'
+    }
+}
 & $venvPython @modelArguments
 if ($LASTEXITCODE -ne 0) { throw 'Qwen3-TTS model preparation failed.' }

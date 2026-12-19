@@ -3,8 +3,8 @@
 param(
     [switch]$InstallMissing,
     [switch]$UpdateModels,
-    [ValidateSet('asr', 'qwen-tts')]
-    [string]$Component = 'asr',
+    [ValidateSet('auto', 'asr', 'qwen-tts')]
+    [string]$Component = 'auto',
     [ValidateSet('auto', 'customvoice', 'customvoice-0.6b', 'voicedesign', 'base')]
     [string]$TtsModel = 'auto',
     [string]$PythonPath,
@@ -39,6 +39,63 @@ if ($UpdateModels -and $ModelSourceDir) {
 
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitOperatingSystem) {
     throw 'This bootstrap supports 64-bit Windows. Run it from PowerShell 7 or Windows PowerShell 5.1.'
+}
+
+if ($Component -eq 'auto') {
+    $hasAsrSelector = $PSBoundParameters.ContainsKey('Backend') -or
+        $PSBoundParameters.ContainsKey('Language') -or
+        $PSBoundParameters.ContainsKey('Device') -or
+        $PSBoundParameters.ContainsKey('GpuDeviceId') -or
+        $PSBoundParameters.ContainsKey('SkipMusic')
+    if ($TtsModel -ne 'auto') {
+        $Component = 'qwen-tts'
+    } elseif ($UpdateModels -and -not $hasAsrSelector) {
+        $modelsDir = Join-Path ([IO.Path]::GetFullPath($RuntimeDir)) 'models'
+        $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'models.json') -Raw | ConvertFrom-Json
+        $hasAsrModels = @($manifest.models | ForEach-Object {
+            $_.files.PSObject.Properties.Name | Where-Object {
+                Test-Path -LiteralPath (Join-Path $modelsDir ([string]$_)) -PathType Leaf
+            }
+        }).Count -gt 0
+        $qwenNames = @(
+            'Qwen3-TTS-12Hz-0.6B-CustomVoice',
+            'Qwen3-TTS-12Hz-1.7B-CustomVoice',
+            'Qwen3-TTS-12Hz-1.7B-VoiceDesign',
+            'Qwen3-TTS-12Hz-1.7B-Base'
+        )
+        $hasQwenModels = @($qwenNames | Where-Object {
+            (Test-Path -LiteralPath (Join-Path $modelsDir $_) -PathType Container) -or
+            (Test-Path -LiteralPath (Join-Path (Join-Path $modelsDir 'qwen3-tts') $_) -PathType Container)
+        }).Count -gt 0
+
+        if ($hasAsrModels) {
+            $asrArguments = @{
+                Component = 'asr'
+                InstallMissing = $InstallMissing
+                UpdateModels = $true
+                RuntimeDir = $RuntimeDir
+                PythonPath = $PythonPath
+            }
+            & $PSCommandPath @asrArguments
+        } else {
+            Write-Host 'No installed ASR models found; skipping ASR update.'
+        }
+        if ($hasQwenModels) {
+            $qwenArguments = @{
+                Component = 'qwen-tts'
+                InstallMissing = $InstallMissing
+                UpdateModels = $true
+                RuntimeDir = $RuntimeDir
+                PythonPath = $PythonPath
+            }
+            & $PSCommandPath @qwenArguments
+        } else {
+            Write-Host 'No installed Qwen3-TTS models found; skipping Qwen3-TTS update.'
+        }
+        return
+    } else {
+        $Component = 'asr'
+    }
 }
 
 if ($Component -eq 'qwen-tts') {
@@ -302,7 +359,13 @@ if ($Device -in @('npu', 'intel-gpu')) {
 $models = Join-Path $RuntimeDir 'models'
 $modelArguments = @($helper, '--model-dir', $models, '--backend', $resolvedBackend, '--language', $Language)
 if ($InstallMissing) { $modelArguments += '--download' }
-if ($UpdateModels) { $modelArguments += '--update-models' }
+if ($UpdateModels) {
+    if ($Backend -eq 'auto' -and $Language -eq 'auto') {
+        $modelArguments += '--update-installed-models'
+    } else {
+        $modelArguments += '--update-models'
+    }
+}
 if ($SkipMusic) { $modelArguments += '--skip-music' }
 if ($ModelSourceDir) {
     if (-not (Test-Path -LiteralPath $ModelSourceDir -PathType Container)) {

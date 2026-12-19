@@ -66,9 +66,26 @@ def find_tokenizer(model_dir):
     return embedded if valid_tokenizer(embedded) else None
 
 
-def provision(runtime_dir, model, allow_download=False, update_model=False):
+def installed_models(models_dir):
+    installed = []
+    for model, repo_id in MODEL_IDS.items():
+        locations = model_locations(models_dir, repo_id)
+        existing = [directory for directory in locations
+                    if directory.is_dir() and not directory.is_symlink()]
+        if existing:
+            directory = next(
+                (candidate for candidate in existing if valid_weights(candidate)),
+                existing[0])
+            installed.append((model, directory))
+    return installed
+
+
+def provision(runtime_dir, model, allow_download=False, update_model=False,
+              model_dir_override=None):
     models_dir = Path(runtime_dir) / "models"
     model, model_id, model_dir = resolve_model(models_dir, model)
+    if model_dir_override is not None:
+        model_dir = Path(model_dir_override)
     if not valid_weights(model_dir) and not allow_download and not update_model:
         raise FileNotFoundError(
             f"Missing or incomplete Qwen3-TTS checkpoint {model_id}. Rerun with -InstallMissing.")
@@ -128,13 +145,29 @@ def provision(runtime_dir, model, allow_download=False, update_model=False):
     return model_dir, tokenizer_dir
 
 
+def update_all_installed(runtime_dir):
+    models_dir = Path(runtime_dir) / "models"
+    models = installed_models(models_dir)
+    if not models:
+        print("No installed Qwen3-TTS models found; nothing to update.", flush=True)
+        return []
+    return [
+        provision(runtime_dir, model, update_model=True, model_dir_override=directory)
+        for model, directory in models
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-dir", type=Path, required=True)
     parser.add_argument("--model", choices=("auto", *MODEL_IDS), default="auto")
     parser.add_argument("--download", action="store_true")
     parser.add_argument("--update-model", action="store_true")
+    parser.add_argument("--update-installed-models", action="store_true")
     args = parser.parse_args()
+    if args.update_installed_models:
+        update_all_installed(args.runtime_dir)
+        return 0
     model_dir, tokenizer_dir = provision(
         args.runtime_dir, args.model, args.download, args.update_model)
     print(f"Model: {model_dir}")

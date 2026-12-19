@@ -17,7 +17,9 @@ pwsh -NoProfile -File 'D:\source_git\demystify\skills\model-prepare\scripts\Setu
 
 - 仅检查和复用本地缓存：不加 `-InstallMissing`。
 - 用户授权安装或下载后，才加 `-InstallMissing`。
-- 更新选中模型：加 `-UpdateModels`。它不更新 Python 包或重建环境。
+- 默认更新全部已安装模型：仅加 `-UpdateModels` 时，更新目标目录中已有的所有
+  ASR 和 Qwen3-TTS 模型，不下载原本未安装的可选模型。它不更新 Python 包或重建环境。
+- 只更新部分模型时，显式使用 `-Component`、`-Backend` 或 `-TtsModel` 收窄范围。
 - ASR 模型更新后仍须通过 `models.json` 中的 SHA-256 校验；要更换权重版本，
   必须先同步更新清单。
 - Qwen 更新使用官方仓库的 `main` 版本；先暂存并检查模型和 tokenizer，再替换旧文件。
@@ -38,7 +40,7 @@ pwsh -NoProfile -File 'D:\source_git\demystify\skills\model-prepare\scripts\Setu
   -Component qwen-tts -InstallMissing
 ```
 
-更新当前选中的检查点：
+更新所有已安装的 Qwen3-TTS 检查点：
 
 ```powershell
 pwsh -NoProfile -File 'D:\source_git\demystify\skills\model-prepare\scripts\Setup-ModelPrepare.ps1' `
@@ -46,7 +48,8 @@ pwsh -NoProfile -File 'D:\source_git\demystify\skills\model-prepare\scripts\Setu
 ```
 
 默认 `-TtsModel auto` 优先复用现有 1.7B 或 0.6B CustomVoice；都没有时下载 1.7B。
-可用 `customvoice-0.6b`、`voicedesign` 或 `base` 指定检查点。
+更新时，`auto` 会处理全部已安装检查点；可用 `customvoice-0.6b`、`voicedesign`
+或 `base` 只指定一个检查点。
 模型位于 `D:\ai\.runtime\models`，环境位于 `D:\ai\.runtime\qwen-cpu-env`。
 模型目录需包含 `speech_tokenizer`；准备脚本会检查或下载共用 tokenizer。
 

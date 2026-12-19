@@ -126,6 +126,34 @@ class QwenTtsSetupTests(unittest.TestCase):
         self.assertEqual((model / "model.safetensors").read_bytes(), original)
         self.assertFalse(any(self.runtime.glob("models/.qwen-model-stage-*")))
 
+    def test_update_all_installed_updates_each_present_checkpoint_only(self):
+        installed = [
+            self.make_model(setup.MODEL_IDS["customvoice-0.6b"]),
+            self.make_model(setup.MODEL_IDS["voicedesign"]),
+        ]
+        calls = []
+
+        def fake_download(repo_id, repo_type, revision, local_dir, force_download=False):
+            calls.append(repo_id)
+            directory = Path(local_dir)
+            directory.mkdir(parents=True, exist_ok=True)
+            model_type = ("qwen3_tts_tokenizer_12hz"
+                          if repo_id == setup.TOKENIZER_ID else "qwen3_tts")
+            (directory / "config.json").write_text(
+                '{"model_type":"' + model_type + '"}', encoding="utf-8")
+            (directory / "model.safetensors").write_bytes(b"updated")
+            return str(directory)
+
+        with patch.dict(sys.modules, {"huggingface_hub": SimpleNamespace(
+                snapshot_download=fake_download)}):
+            results = setup.update_all_installed(self.runtime)
+        self.assertEqual([result[0] for result in results], installed)
+        self.assertEqual(calls, [
+            setup.MODEL_IDS["customvoice-0.6b"], setup.TOKENIZER_ID,
+            setup.MODEL_IDS["voicedesign"], setup.TOKENIZER_ID,
+        ])
+        self.assertNotIn(setup.MODEL_IDS["base"], calls)
+
     def test_reuses_preexisting_model_root_and_tokenizer_without_download(self):
         model = self.make_model(setup.MODEL_IDS["customvoice-0.6b"])
         tokenizer = model / "speech_tokenizer"

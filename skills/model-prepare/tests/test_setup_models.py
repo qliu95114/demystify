@@ -135,6 +135,29 @@ class ModelSetupTests(unittest.TestCase):
         self.assertEqual(model.read_bytes(), self.data)
         self.assertEqual(list(target.glob(".model-stage-*")), [])
 
+    def test_update_installed_refreshes_only_models_present_in_target(self):
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        manifest["models"].append({
+            "name": "not-installed", "url": manifest["models"][0]["url"],
+            "archive": True, "optional_music": False,
+            "files": {"absent/model.onnx": self.checksum},
+        })
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        target = self.root / "cache"
+        model = target / "package" / "model.onnx"
+        model.parent.mkdir(parents=True)
+        model.write_bytes(b"old cached model")
+        archive = self.archive()
+
+        def fake_download(url, destination):
+            destination.write_bytes(archive.read_bytes())
+
+        with patch.object(setup, "download", side_effect=fake_download) as download:
+            setup.provision(target, update_installed_models=True)
+        download.assert_called_once()
+        self.assertEqual(model.read_bytes(), self.data)
+        self.assertFalse((target / "absent").exists())
+
     def test_failed_update_preserves_cached_model(self):
         target = self.root / "cache"
         model = target / "package" / "model.onnx"

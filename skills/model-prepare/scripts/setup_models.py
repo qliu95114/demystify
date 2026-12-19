@@ -121,27 +121,34 @@ def extract_required(archive_path, files, staging):
 
 
 def provision(destination, allow_download=False, source=None, skip_music=False,
-              backend="auto", language="auto", update_models=False):
+              backend="auto", language="auto", update_models=False,
+              update_installed_models=False):
     backend = resolve_backend(backend, language)
-    if update_models and source is not None:
+    if (update_models or update_installed_models) and source is not None:
         raise ValueError("--update-models cannot be combined with --import-from")
     models = json.loads(MANIFEST.read_text(encoding="utf-8"))["models"]
     for model in models:
-        if backend not in model.get("backends", ("sensevoice", "whisper")):
+        files = model["files"]
+        installed = any(
+            (destination / relative_path(name)).is_file() for name in files)
+        if update_installed_models and not installed:
+            continue
+        if not update_installed_models and backend not in model.get(
+                "backends", ("sensevoice", "whisper")):
             continue
         if skip_music and model["optional_music"]:
             continue
-        files = model["files"]
-        if not update_models and all(
+        refresh = update_models or update_installed_models
+        if not refresh and all(
                 valid(destination / relative_path(name), checksum) for name, checksum in files.items()):
             print(f"Verified cached model: {model['name']}", flush=True)
             continue
-        if not allow_download and source is None and not update_models:
+        if not allow_download and source is None and not refresh:
             raise FileNotFoundError(f"Missing/invalid model {model['name']}. Rerun with -InstallMissing.")
         destination.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".model-stage-", dir=destination) as work:
             staging = Path(work)
-            can_import = not update_models and source is not None and all(
+            can_import = not refresh and source is not None and all(
                 valid(source / relative_path(name), checksum) for name, checksum in files.items())
             if can_import:
                 print(f"Importing verified local model: {model['name']}", flush=True)
@@ -150,7 +157,7 @@ def provision(destination, allow_download=False, source=None, skip_music=False,
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(source / relative_path(name), target)
             else:
-                if not allow_download and not update_models:
+                if not allow_download and not refresh:
                     raise FileNotFoundError(f"No verified local files for {model['name']}; download permission required.")
                 print(f"Downloading {model['name']} (model files only)...", flush=True)
                 payload = staging / "download"
@@ -184,6 +191,7 @@ def main():
     parser.add_argument("--import-from", type=Path)
     parser.add_argument("--download", action="store_true")
     parser.add_argument("--update-models", action="store_true")
+    parser.add_argument("--update-installed-models", action="store_true")
     parser.add_argument("--skip-music", action="store_true")
     parser.add_argument("--backend", choices=BACKENDS, default="auto")
     parser.add_argument("--language", choices=LANGUAGES, default="auto")
@@ -208,7 +216,7 @@ def main():
     if args.model_dir is None:
         parser.error("--model-dir is required")
     provision(args.model_dir.resolve(), args.download, args.import_from, args.skip_music,
-              backend, args.language, args.update_models)
+              backend, args.language, args.update_models, args.update_installed_models)
     return 0
 
 
