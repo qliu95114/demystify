@@ -79,18 +79,19 @@ Sample output
 ## Windows - Command Prompt (TCP - PSPING.EXE)
 
 PSPing writes UTF-16LE stdout without a BOM. These Command Prompt examples use
-PowerShell to decode the output, remove embedded NUL characters, and write UTF-8
-logs. The examples use `psping.exe` from `PATH`; use `psping64.exe` if that is
-the executable available on your system.
+PowerShell to decode the output, remove embedded NUL characters, and append UTF-8
+without a BOM. If the log already contains NUL bytes (for example, from an older
+command), it is renamed to `_psping.log.old-<timestamp>` before a new log is
+created; the old data is preserved. The examples use `psping.exe` from `PATH`;
+use `psping64.exe` if that is the executable available on your system.
 
 Result to Console & LogFile : %temp%\%computername%_psping.log
 ```
-powershell.exe -NoProfile -Command "& { psping.exe -t sha-qliu-01 -accepteula 2>&1 | ForEach-Object { $line = ([string]$_).Replace([string][char]0, ''); if ($line.Trim()) { $entry = '{0} - {1}' -f (Get-Date).ToUniversalTime(), $line; $entry; $entry | Out-File (Join-Path $env:TEMP ($env:COMPUTERNAME + '_psping.log')) -Append -Encoding utf8 } } }"
+powershell.exe -NoProfile -Command "& { $log=Join-Path $env:TEMP ($env:COMPUTERNAME + '_psping.log'); if ((Test-Path $log) -and ([IO.File]::ReadAllBytes($log) -contains 0)) { Move-Item -LiteralPath $log -Destination ($log + '.old-' + (Get-Date -Format yyyyMMddHHmmssfff)) }; psping.exe -t sha-qliu-01 -accepteula 2>&1 | ForEach-Object { $line = ([string]$_).Replace([string][char]0, ''); if ($line.Trim()) { $entry = '{0} - {1}' -f (Get-Date).ToUniversalTime(), $line; $entry; [IO.File]::AppendAllText($log, $entry + [Environment]::NewLine) } } }"
 ```
 Result to Console & LogFile : %temp%\%computername%_psping.log, with local time-zone information first
 ```
-tzutil /g > "%temp%\%computername%_psping.log"
-powershell.exe -NoProfile -Command "& { psping.exe -t www.bing.com:443 -accepteula 2>&1 | ForEach-Object { $line = ([string]$_).Replace([string][char]0, ''); if ($line.Trim()) { $entry = '{0} - {1}' -f (Get-Date).ToUniversalTime(), $line; $entry; $entry | Out-File (Join-Path $env:TEMP ($env:COMPUTERNAME + '_psping.log')) -Append -Encoding utf8 } } }"
+powershell.exe -NoProfile -Command "& { $log=Join-Path $env:TEMP ($env:COMPUTERNAME + '_psping.log'); if ((Test-Path $log) -and ([IO.File]::ReadAllBytes($log) -contains 0)) { Move-Item -LiteralPath $log -Destination ($log + '.old-' + (Get-Date -Format yyyyMMddHHmmssfff)) }; [IO.File]::AppendAllText($log, [TimeZoneInfo]::Local.Id + [Environment]::NewLine); psping.exe -t www.bing.com:443 -accepteula 2>&1 | ForEach-Object { $line = ([string]$_).Replace([string][char]0, ''); if ($line.Trim()) { $entry = '{0} - {1}' -f (Get-Date).ToUniversalTime(), $line; $entry; [IO.File]::AppendAllText($log, $entry + [Environment]::NewLine) } } }"
 ```
 
 ## Windows - Powershell (TCP - Test-Connection)
@@ -107,12 +108,16 @@ connection line and, on errors, the PSPing error when available.
 
 The standalone examples below remove embedded NUL characters from PSPing's
 UTF-16LE stdout before timestamping it. They skip empty lines and merge stderr
-so connection errors are also visible and logged. The log files are UTF-8.
+so connection errors are also visible and logged. The log files are UTF-8
+without a BOM. Existing logs containing NUL bytes are renamed to
+`_psping.log.old-<timestamp>` before writing, so old data is preserved and new
+output stays clean. `Out-File -Append -Encoding utf8` alone does not convert an
+existing UTF-16 file.
 
 **Recommended** Output psping.exe result with UTC timestamp
 Console & LogFile : %temp%\%computername%_psping.log (Encoding: utf8) 
 ```
-psping.exe -t www.bing.com:80 -accepteula 2>&1 | ForEach-Object { $line = ([string]$_).Replace([string][char]0, ''); if ($line.Trim()) { $entry = '{0} - {1}' -f (Get-Date).ToUniversalTime(), $line; $entry; $entry | Out-File (Join-Path $env:TEMP ($env:COMPUTERNAME + '_psping.log')) -Append -Encoding utf8 } }
+$log=Join-Path $env:TEMP ($env:COMPUTERNAME + '_psping.log'); if ((Test-Path $log) -and ([IO.File]::ReadAllBytes($log) -contains 0)) { Move-Item -LiteralPath $log -Destination ($log + '.old-' + (Get-Date -Format yyyyMMddHHmmssfff)) }; psping.exe -t www.bing.com:80 -accepteula 2>&1 | ForEach-Object { $line = ([string]$_).Replace([string][char]0, ''); if ($line.Trim()) { $entry = '{0} - {1}' -f (Get-Date).ToUniversalTime(), $line; $entry; [IO.File]::AppendAllText($log, $entry + [Environment]::NewLine) } }
 ```
 
 Output psping.exe result with UTC timestamp - Console 
@@ -121,11 +126,11 @@ psping.exe -t www.bing.com:80 -accepteula 2>&1 | ForEach-Object { $line = ([stri
 ```
 Output psping.exe result with UTC timestamp - LogFile : %temp%\%computername%_psping.log
 ```
-psping.exe -t www.bing.com:80 -accepteula 2>&1 | ForEach-Object { $line = ([string]$_).Replace([string][char]0, ''); if ($line.Trim()) { '{0} - {1}' -f (Get-Date).ToUniversalTime(), $line } } | Out-File (Join-Path $env:TEMP ($env:COMPUTERNAME + '_psping.log')) -Append -Encoding utf8
+$log=Join-Path $env:TEMP ($env:COMPUTERNAME + '_psping.log'); if ((Test-Path $log) -and ([IO.File]::ReadAllBytes($log) -contains 0)) { Move-Item -LiteralPath $log -Destination ($log + '.old-' + (Get-Date -Format yyyyMMddHHmmssfff)) }; psping.exe -t www.bing.com:80 -accepteula 2>&1 | ForEach-Object { $line = ([string]$_).Replace([string][char]0, ''); if ($line.Trim()) { $entry = '{0} - {1}' -f (Get-Date).ToUniversalTime(), $line; [IO.File]::AppendAllText($log, $entry + [Environment]::NewLine) } }
 ```
 Output psping.exe result with UTC timestamp - Console & LogFile %temp%\%computername%_psping.log (Encoding: utf8) , [-i interval] [-w count] -4 or -6
 ```
-psping.exe -4 -t -i 3 -w 10 www.bing.com:80 -accepteula 2>&1 | ForEach-Object { $line = ([string]$_).Replace([string][char]0, ''); if ($line.Trim()) { $entry = '{0} - {1}' -f (Get-Date).ToUniversalTime(), $line; $entry; $entry | Out-File (Join-Path $env:TEMP ($env:COMPUTERNAME + '_psping.log')) -Append -Encoding utf8 } }
+$log=Join-Path $env:TEMP ($env:COMPUTERNAME + '_psping.log'); if ((Test-Path $log) -and ([IO.File]::ReadAllBytes($log) -contains 0)) { Move-Item -LiteralPath $log -Destination ($log + '.old-' + (Get-Date -Format yyyyMMddHHmmssfff)) }; psping.exe -4 -t -i 3 -w 10 www.bing.com:80 -accepteula 2>&1 | ForEach-Object { $line = ([string]$_).Replace([string][char]0, ''); if ($line.Trim()) { $entry = '{0} - {1}' -f (Get-Date).ToUniversalTime(), $line; $entry; [IO.File]::AppendAllText($log, $entry + [Environment]::NewLine) } }
 ```
 
 ## Windows - Powershell (ICMP - PING.EXE)
