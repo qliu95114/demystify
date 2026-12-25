@@ -78,14 +78,19 @@ Sample output
 ```
 ## Windows - Command Prompt (TCP - PSPING.EXE)
 
-Result to LogFile : %temp%\%computername%_psping.log
+PSPing writes UTF-16LE stdout without a BOM. These Command Prompt examples use
+PowerShell to decode the output, remove embedded NUL characters, and write UTF-8
+logs. The examples use `psping.exe` from `PATH`; use `psping64.exe` if that is
+the executable available on your system.
+
+Result to Console & LogFile : %temp%\%computername%_psping.log
 ```
-psping.exe -t sha-qliu-01 |find /v ""|cmd /q /v:on /c "for /l %a in (0) do (set "data="&set /p "data="&if defined data echo(!date! !time! !data!)">%temp%\%computername%_psping.log
+powershell.exe -NoProfile -Command "& { psping.exe -t sha-qliu-01 -accepteula 2>&1 | ForEach-Object { $line = ([string]$_).Replace([string][char]0, ''); if ($line.Trim()) { $entry = '{0} - {1}' -f (Get-Date).ToUniversalTime(), $line; $entry; $entry | Out-File (Join-Path $env:TEMP ($env:COMPUTERNAME + '_psping.log')) -Append -Encoding utf8 } } }"
 ```
-Result to LogFile : %temp%\%computername%_psping.log and add TimeZone Information
+Result to Console & LogFile : %temp%\%computername%_psping.log, with local time-zone information first
 ```
-systeminfo | findstr /L "Zone:"  > %temp%\%computername%_psping.log
-psping.exe -t www.bing.com:443 |cmd /q /v /c "(pause&pause)>nul & for /l %a in () do (set /p "data=" && echo(!date! !time! !data!)&ping -n 2 www.bing.com >nul)" >> %temp%\%computername%_psping.txt
+tzutil /g > "%temp%\%computername%_psping.log"
+powershell.exe -NoProfile -Command "& { psping.exe -t www.bing.com:443 -accepteula 2>&1 | ForEach-Object { $line = ([string]$_).Replace([string][char]0, ''); if ($line.Trim()) { $entry = '{0} - {1}' -f (Get-Date).ToUniversalTime(), $line; $entry; $entry | Out-File (Join-Path $env:TEMP ($env:COMPUTERNAME + '_psping.log')) -Append -Encoding utf8 } } }"
 ```
 
 ## Windows - Powershell (TCP - Test-Connection)
@@ -95,23 +100,32 @@ Test-Connection -Count 9999 www.bing.com | Format-Table @{Name='TimeStamp';Expre
 
 ## Windows - Powershell (TCP - PSPING.EXE)
 
+`Test-PSPing.ps1` logs a CSV with a `LatencyMs` column for the measured TCP
+connection time in milliseconds. It excludes the PSPing warmup; failed
+connections have an empty latency. The `Message` column contains the measured
+connection line and, on errors, the PSPing error when available.
+
+The standalone examples below remove embedded NUL characters from PSPing's
+UTF-16LE stdout before timestamping it. They skip empty lines and merge stderr
+so connection errors are also visible and logged. The log files are UTF-8.
+
 **Recommended** Output psping.exe result with UTC timestamp
 Console & LogFile : %temp%\%computername%_psping.log (Encoding: utf8) 
 ```
-psping.exe -t www.bing.com:80 /Accepteula | Foreach{"{0} - {1}" -f (Get-Date).ToUniversalTime(),$_;"{0} - {1}" -f (Get-Date).ToUniversalTime(),$_|Out-File "$($env:temp)\$($env:computername)_psping.log" -append -encoding utf8}
+psping.exe -t www.bing.com:80 -accepteula 2>&1 | ForEach-Object { $line = ([string]$_).Replace([string][char]0, ''); if ($line.Trim()) { $entry = '{0} - {1}' -f (Get-Date).ToUniversalTime(), $line; $entry; $entry | Out-File (Join-Path $env:TEMP ($env:COMPUTERNAME + '_psping.log')) -Append -Encoding utf8 } }
 ```
 
 Output psping.exe result with UTC timestamp - Console 
 ```
-psping.exe -t www.bing.com:80 /Accepteula | Foreach{"{0} - {1}" -f (Get-Date).ToUniversalTime(),$_}
+psping.exe -t www.bing.com:80 -accepteula 2>&1 | ForEach-Object { $line = ([string]$_).Replace([string][char]0, ''); if ($line.Trim()) { '{0} - {1}' -f (Get-Date).ToUniversalTime(), $line } }
 ```
 Output psping.exe result with UTC timestamp - LogFile : %temp%\%computername%_psping.log
 ```
-psping.exe -t www.bing.com:80 /Accepteula | Foreach{"{0} - {1}" -f (Get-Date).ToUniversalTime(),$_}|Out-File "$($env:temp)\$($env:computername)_psping.log" -append  -encoding utf8
+psping.exe -t www.bing.com:80 -accepteula 2>&1 | ForEach-Object { $line = ([string]$_).Replace([string][char]0, ''); if ($line.Trim()) { '{0} - {1}' -f (Get-Date).ToUniversalTime(), $line } } | Out-File (Join-Path $env:TEMP ($env:COMPUTERNAME + '_psping.log')) -Append -Encoding utf8
 ```
 Output psping.exe result with UTC timestamp - Console & LogFile %temp%\%computername%_psping.log (Encoding: utf8) , [-i interval] [-w count] -4 or -6
 ```
-psping.exe -4 -t -i 3 -w 10 www.bing.com:80 /Accepteula | Foreach{"{0} - {1}" -f (Get-Date).ToUniversalTime(),$_;"{0} - {1}" -f (Get-Date).ToUniversalTime(),$_|Out-File "$($env:temp)\$($env:computername)_psping.log" -append -encoding utf8}
+psping.exe -4 -t -i 3 -w 10 www.bing.com:80 -accepteula 2>&1 | ForEach-Object { $line = ([string]$_).Replace([string][char]0, ''); if ($line.Trim()) { $entry = '{0} - {1}' -f (Get-Date).ToUniversalTime(), $line; $entry; $entry | Out-File (Join-Path $env:TEMP ($env:COMPUTERNAME + '_psping.log')) -Append -Encoding utf8 } }
 ```
 
 ## Windows - Powershell (ICMP - PING.EXE)

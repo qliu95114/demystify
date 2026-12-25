@@ -18,9 +18,9 @@
 
     .OUTPUTS
         Log file.
-        psping -n 1 and read output 
-        lost=1 means packet loss and output the last line of connection status
-        lost=0 means no packet loss and output the last line with destip:destport sourceip:sourceport latency 
+        psping -n 1 and read output.
+        The CSV includes the measured connection line and LatencyMs (milliseconds).
+        Failed connections have no latency; the warmup is not logged.
 
     Version    20190301.1616
 
@@ -169,6 +169,68 @@ Function Send-AIEvent{
         $ProgressPreference = $temp
 }
 
+Function ConvertTo-PSPingResult {
+    param (
+        [AllowNull()]
+        [object[]]$Output,
+        [string]$IPAddress,
+        [string]$Port
+    )
+
+    # PSPing writes UTF-16 output, which PowerShell can read with embedded NULs.
+    $lines = @($Output | ForEach-Object {
+        $line = ([string]$_).Replace([string][char]0, '').Trim()
+        if ($line) { $line }
+    })
+    $connectionPattern = '^Connect(?:ing|ed) to\s+{0}:{1}:' -f [regex]::Escape($IPAddress), [regex]::Escape($Port)
+    $connectionLine = $lines | Where-Object { $_ -match $connectionPattern } | Select-Object -Last 1
+    $statistics = $lines | Where-Object { $_ -match '\bLost\s*=\s*(?<lost>\d+)\b' } | Select-Object -Last 1
+    $loss = [regex]::Match("$statistics", '\bLost\s*=\s*(?<lost>\d+)\b')
+    $errorLine = $Output | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | Select-Object -Last 1
+    $message = if ($connectionLine) { [string]$connectionLine } else { '' }
+    $latency = ''
+    $status = 'ERROR'
+
+    if ($loss.Success -and $loss.Groups['lost'].Value -eq '0') {
+        $status = 'SUCCESS'
+        $measurement = [regex]::Match("$connectionLine", '(?<![\d.,])(?<latency>\d+(?:[.,]\d+)?)\s*ms\b')
+        if ($measurement.Success) {
+            $latency = $measurement.Groups['latency'].Value.Replace(',', '.')
+        }
+        else {
+            $average = $lines | Where-Object { $_ -match '\bAverage\s*=\s*(?<latency>\d+(?:[.,]\d+)?)\s*ms\b' } | Select-Object -Last 1
+            $measurement = [regex]::Match("$average", '\bAverage\s*=\s*(?<latency>\d+(?:[.,]\d+)?)\s*ms\b')
+            if ($measurement.Success) { $latency = $measurement.Groups['latency'].Value.Replace(',', '.') }
+        }
+        if (-not $message) { $message = [string]$statistics }
+    }
+    elseif (-not $statistics -and -not $errorLine -and -not $message) {
+        $message = 'PSPing did not return TCP connection statistics.'
+    }
+
+    if ($status -eq 'ERROR' -and $errorLine) {
+        $errorMessage = ([string]$errorLine).Replace([string][char]0, '').Trim()
+        if ($errorMessage) {
+            if ($message) { $message = "$message; $errorMessage" } else { $message = $errorMessage }
+        }
+    }
+
+    [pscustomobject]@{
+        Result = $status
+        Message = $message
+        LatencyMs = $latency
+    }
+}
+
+Function ConvertTo-PSPingCsvField {
+    param ([string]$Value)
+
+    if ($Value -match '[",\r\n]') {
+        return '"' + $Value.Replace('"', '""') + '"'
+    }
+    return $Value
+}
+
 
 # Start main scription
 
@@ -210,7 +272,7 @@ Write-host "Log File : "$logfile -Fo Cyan
 $killswitch=1
 $failcount=0
 
-$headline="TIMESTAMP,RESULT,DestIP,DestPort,Message,FailCount,HOSTNAME"
+$headline="TIMESTAMP,RESULT,DestIP,DestPort,Message,FailCount,HOSTNAME,LatencyMs"
 $headline |Out-File $logfile -Encoding utf8 
 
 # PSPing.exe/PSPing64.exe local path. 
@@ -279,7 +341,7 @@ If (!(Test-Path $pspingLocalFullPath -PathType Leaf))
 }
 
 
-$command= "$($pspingLocalFullPath) -accepteula -n 1 "+$IPAddress+":"+$port 
+$command= "& `"$pspingLocalFullPath`" -accepteula -n 1 "+$IPAddress+":"+$port
 Write-Verbose "PSPing Command line:  $command"
 
 Write-Host "`n`nStarting to run $pspingFileName to target $IPAddress @ port $port... `n`n" -ForegroundColor Cyan
@@ -288,17 +350,15 @@ while ($killswitch -ne 0)
 {
     $timeStart = Get-Date
 
-    #$result=test-netconnection -port $port -ComputerName $IPAddress
-    #$command=$logpath+"\psping.exe -accepteula -n 1 "+$IPAddress+":"+$port 
-    $o = Invoke-Expression $command
+    $o = Invoke-Expression "$command 2>&1"
+    $pingResult = ConvertTo-PSPingResult -Output $o -IPAddress $IPAddress -Port $port
+    $message = ConvertTo-PSPingCsvField $pingResult.Message
+    $PreciseTimeStamp=($timeStart.ToUniversalTime()).ToString("yyyy-MM-dd HH:mm:ss")
 
-    If ($o|Select-String "Lost = 1") 
+    If ($pingResult.Result -eq 'ERROR')
     {
         $failcount++
-        $lastline="Connecting to "+$IPAddress+":"+$port+":"
-        $result = $o|select-string $lastline 
-        $PreciseTimeStamp=($timeStart.ToUniversalTime()).ToString("yyyy-MM-dd HH:mm:ss")
-        $line = $PreciseTimeStamp+",ERROR"+","+$IPAddress+","+$port+","+$result +","+$failcount+","+$env:COMPUTERNAME
+        $line = $PreciseTimeStamp+",ERROR"+","+$IPAddress+","+$port+","+$message+","+$failcount+","+$env:COMPUTERNAME+","+$pingResult.LatencyMs
         $line |Out-File $logfile -Encoding utf8 -Append
         Write-Host $line -Fo Red
         if ([string]::IsNullOrEmpty($aikey)) {
@@ -307,15 +367,12 @@ while ($killswitch -ne 0)
         else 
         {
             Write-Host "Info : aikey is specified, Send-AIEvent() is called" -ForegroundColor "Green"
-            Send-AIEvent -piKey $aikey -pEventName $scriptname -pCustomProperties @{RESULT="ERROR";DestIP=$ipaddress;DestPort=$port;Message=$result.ToString();FailCount=$failcount} 
+            Send-AIEvent -piKey $aikey -pEventName $scriptname -pCustomProperties @{RESULT="ERROR";DestIP=$ipaddress;DestPort=$port;Message=$pingResult.Message;FailCount=$failcount;LatencyMs=$pingResult.LatencyMs}
         }
     }
     else 
     {
-        $lastline="Connecting to "+$IPAddress+":"+$port+":"
-        $result = $o|select-string $lastline
-        $PreciseTimeStamp=($timeStart.ToUniversalTime()).ToString("yyyy-MM-dd HH:mm:ss")
-        $line =$PreciseTimeStamp+",SUCCESS"+","+$IPAddress+","+$port+","+$result +",0,"+$env:COMPUTERNAME
+        $line =$PreciseTimeStamp+",SUCCESS"+","+$IPAddress+","+$port+","+$message+",0,"+$env:COMPUTERNAME+","+$pingResult.LatencyMs
         $line |Out-File $logfile -Encoding utf8 -Append
         Write-Host $line -Fo Green
         if ([string]::IsNullOrEmpty($aikey)) {
@@ -324,7 +381,7 @@ while ($killswitch -ne 0)
         else 
         {
             Write-Host "Info : aikey is specified, Send-AIEvent() is called" -ForegroundColor "Green"
-            Send-AIEvent -piKey $aikey -pEventName $scriptname -pCustomProperties @{RESULT="SUCCESS";DestIP=$ipaddress;DestPort=$port;Message=$result.ToString();FailCount=$failcount} 
+            Send-AIEvent -piKey $aikey -pEventName $scriptname -pCustomProperties @{RESULT="SUCCESS";DestIP=$ipaddress;DestPort=$port;Message=$pingResult.Message;FailCount=$failcount;LatencyMs=$pingResult.LatencyMs}
         }
         $failcount=0
     }
